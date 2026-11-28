@@ -82,7 +82,7 @@ class AmadiSettings extends ChangeNotifier {
   List<String> get cachedTicker => _prefs.getStringList('amadi_cached_ticker') ?? const [];
   Future<void> setCachedTicker(List<String> v) async => _prefs.setStringList('amadi_cached_ticker', v);
 
-  /// Slow zoom and pan on the power-on welcome photos (off for TVs that struggle).
+  /// Slow zoom and pan on the home screen photos (off for TVs that struggle).
   bool get welcomeMotion => _prefs.getBool('amadi_welcome_motion') ?? true;
   Future<void> setWelcomeMotion(bool v) async {
     await _prefs.setBool('amadi_welcome_motion', v);

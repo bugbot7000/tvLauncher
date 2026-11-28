@@ -350,8 +350,8 @@ class _AmadiSettingsPageState extends State<AmadiSettingsPage> with WidgetsBindi
             onChanged: (v) => s.setYoutubeOnly(v),
           ),
           SwitchListTile(
-            title: const Text('Moving welcome photos'),
-            subtitle: const Text('Slow zoom and pan on the power-on welcome. Turn off if the TV feels slow.'),
+            title: const Text('Moving home screen photos'),
+            subtitle: const Text('Slow zoom and pan on the home screen photos. Turn off if the TV feels slow.'),
             value: s.welcomeMotion,
             onChanged: (v) => s.setWelcomeMotion(v),
           ),

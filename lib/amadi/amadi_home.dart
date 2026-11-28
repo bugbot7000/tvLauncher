@@ -60,8 +60,9 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
   late final AnimationController _wallFade;
   late final AnimationController _pulse;
   Timer? _wallTimer;
-  /// Welcome photo drift (slow zoom and pan): seconds since it started. Updated ~20 times a
-  /// second by a timer, only while the welcome shows, so the home screen and apps never pay for it.
+  /// Home screen photo drift (slow zoom and pan, "Ken Burns"): seconds since it started.
+  /// Updated ~20 times a second by a timer, only while the home screen is in front (not on
+  /// the welcome, not while an app is open).
   final ValueNotifier<double> _drift = ValueNotifier<double>(0);
   final Stopwatch _driftClock = Stopwatch();
   Timer? _driftTimer;
@@ -120,10 +121,10 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
         _intro.value = 1;
         _countUp.value = 1;
         _firstTileFocus.requestFocus();
+        _startDrift();
       } else {
         _intro.forward();
         _pulse.repeat(reverse: true);
-        _startDrift();
       }
       if (!mounted) return;
       final settings = context.read<AmadiSettings>();
@@ -153,13 +154,17 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
 
   void _startDrift() {
     _driftTimer?.cancel();
-    if (!context.read<AmadiSettings>().welcomeMotion) return;
     _drift.value = 0;
     _driftClock
       ..reset()
       ..start();
     _driftTimer = Timer.periodic(const Duration(milliseconds: 50), (_) {
-      if (!mounted || !_welcome) return;
+      if (!mounted || _welcome) return;
+      // Switched off in settings: settle the photo back to still.
+      if (!context.read<AmadiSettings>().welcomeMotion) {
+        if (_drift.value != 0) _drift.value = 0;
+        return;
+      }
       // Nothing to draw while an app is in front.
       if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
       _drift.value = _driftClock.elapsedMilliseconds / 1000.0;
@@ -184,7 +189,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     _countUp.value = 0;
     _intro.forward(from: 0);
     _rootFocus.requestFocus();
-    _startDrift();
+    _stopDrift();
   }
 
   void _dismissWelcome() {
@@ -192,7 +197,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     AmadiBridge.markWelcomeShown();
     setState(() => _welcome = false);
     _pulse.stop();
-    _stopDrift();
+    _startDrift();
     _reveal.forward();
     // Start counting as the clock begins to glide in.
     Future<void>.delayed(const Duration(milliseconds: 450), () {
@@ -401,21 +406,21 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
         if (t > 0) img(path),
         if (t < 1) Opacity(opacity: (1 - t).clamp(0.0, 1.0), child: img(_blurOf(path))),
       ]);
-      // Welcome drift: a slow zoom (up to 10%) and pan that swings out and back over
-      // 40 seconds, starting from still, in a different direction for each photo. It eases out to still as the
-      // home screen appears (t -> 1).
-      final amp = 1 - t;
+      // Home screen drift: a slow zoom (up to 12%) and pan that swings out and back over
+      // 40 seconds, starting from still, in a different direction for each photo. Nothing
+      // moves on the welcome (t = 0); it fades in as the home screen appears (t -> 1).
+      final amp = t;
       if (amp <= 0 || secs <= 0) return stack;
       final s = 0.5 - 0.5 * math.cos(2 * math.pi * secs / 40.0);
       const dirs = [Offset(1, 0.4), Offset(-1, 0.3), Offset(0.6, -1), Offset(-0.5, -0.8), Offset(1, -0.5), Offset(-1, -0.4), Offset(0.3, 1)];
       final d = dirs[i % dirs.length];
-      final scale = 1 + amp * 0.10 * s;
+      final scale = 1 + amp * 0.12 * s;
       return ClipRect(
         child: Transform(
           alignment: Alignment.center,
           transform: Matrix4.identity()
             ..scale(scale, scale)
-            ..translate(amp * d.dx * 30 * s, amp * d.dy * 20 * s),
+            ..translate(amp * d.dx * 40 * s, amp * d.dy * 26 * s),
           child: stack,
         ),
       );
