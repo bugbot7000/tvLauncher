@@ -3,6 +3,7 @@
  * Power-on welcome over the blurred sunset video, then the home screen.
  */
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -59,6 +60,11 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
   late final AnimationController _wallFade;
   late final AnimationController _pulse;
   Timer? _wallTimer;
+  /// Welcome photo drift (slow zoom and pan): seconds since it started. Updated ~20 times a
+  /// second by a timer, only while the welcome shows, so the home screen and apps never pay for it.
+  final ValueNotifier<double> _drift = ValueNotifier<double>(0);
+  final Stopwatch _driftClock = Stopwatch();
+  Timer? _driftTimer;
   bool _welcome = true;
   final FocusNode _rootFocus = FocusNode(debugLabel: 'amadi-root');
   final FocusNode _firstTileFocus = FocusNode(debugLabel: 'amadi-dock-0');
@@ -117,6 +123,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
       } else {
         _intro.forward();
         _pulse.repeat(reverse: true);
+        _startDrift();
       }
       if (!mounted) return;
       final settings = context.read<AmadiSettings>();
@@ -144,6 +151,27 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     });
   }
 
+  void _startDrift() {
+    _driftTimer?.cancel();
+    if (!context.read<AmadiSettings>().welcomeMotion) return;
+    _drift.value = 0;
+    _driftClock
+      ..reset()
+      ..start();
+    _driftTimer = Timer.periodic(const Duration(milliseconds: 50), (_) {
+      if (!mounted || !_welcome) return;
+      // Nothing to draw while an app is in front.
+      if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
+      _drift.value = _driftClock.elapsedMilliseconds / 1000.0;
+    });
+  }
+
+  void _stopDrift() {
+    _driftTimer?.cancel();
+    _driftTimer = null;
+    _driftClock.stop();
+  }
+
   void _showWelcome() {
     if (!mounted) return;
     context.read<GuestService>().refresh();
@@ -156,6 +184,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     _countUp.value = 0;
     _intro.forward(from: 0);
     _rootFocus.requestFocus();
+    _startDrift();
   }
 
   void _dismissWelcome() {
@@ -163,6 +192,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     AmadiBridge.markWelcomeShown();
     setState(() => _welcome = false);
     _pulse.stop();
+    _stopDrift();
     _reveal.forward();
     // Start counting as the clock begins to glide in.
     Future<void>.delayed(const Duration(milliseconds: 450), () {
@@ -251,6 +281,8 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     _wallFade.dispose();
     _pulse.dispose();
     _wallTimer?.cancel();
+    _driftTimer?.cancel();
+    _drift.dispose();
     _rootFocus.dispose();
     _firstTileFocus.dispose();
     super.dispose();
@@ -289,7 +321,12 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
                 return Stack(
                   fit: StackFit.expand,
                   children: [
-                    _background(t),
+                    RepaintBoundary(
+                      child: ValueListenableBuilder<double>(
+                        valueListenable: _drift,
+                        builder: (_, secs, __) => _background(t, secs),
+                      ),
+                    ),
                     // Darken slightly so text stays readable on bright frames.
                     Container(color: _kTeal.withOpacity(0.18 + 0.2 * (1 - t))),
                     if (t > 0) IgnorePointer(child: Opacity(opacity: t, child: const _Scrims())),
@@ -346,7 +383,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     });
   }
 
-  Widget _background(double t) {
+  Widget _background(double t, double secs) {
     Widget img(String p) => Image.asset(
           p,
           fit: BoxFit.cover,
@@ -358,10 +395,30 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     // Pre-blurred copies are faded instead of blurring live (the TV GPU is too slow).
     Widget layer(int i) {
       final path = _kWallpapers[i];
-      return Stack(fit: StackFit.expand, children: [
-        img(path),
+      final stack = Stack(fit: StackFit.expand, children: [
+        // While only the welcome shows, the blurred copy covers the sharp one completely,
+        // so skip drawing the sharp photo underneath (cheaper on these slow TVs).
+        if (t > 0) img(path),
         if (t < 1) Opacity(opacity: (1 - t).clamp(0.0, 1.0), child: img(_blurOf(path))),
       ]);
+      // Welcome drift: a slow zoom (up to 10%) and pan that swings out and back over
+      // 40 seconds, starting from still, in a different direction for each photo. It eases out to still as the
+      // home screen appears (t -> 1).
+      final amp = 1 - t;
+      if (amp <= 0 || secs <= 0) return stack;
+      final s = 0.5 - 0.5 * math.cos(2 * math.pi * secs / 40.0);
+      const dirs = [Offset(1, 0.4), Offset(-1, 0.3), Offset(0.6, -1), Offset(-0.5, -0.8), Offset(1, -0.5), Offset(-1, -0.4), Offset(0.3, 1)];
+      final d = dirs[i % dirs.length];
+      final scale = 1 + amp * 0.10 * s;
+      return ClipRect(
+        child: Transform(
+          alignment: Alignment.center,
+          transform: Matrix4.identity()
+            ..scale(scale, scale)
+            ..translate(amp * d.dx * 30 * s, amp * d.dy * 20 * s),
+          child: stack,
+        ),
+      );
     }
 
     final f = Curves.easeInOut.transform(_wallFade.value);

@@ -82,6 +82,13 @@ class AmadiSettings extends ChangeNotifier {
   List<String> get cachedTicker => _prefs.getStringList('amadi_cached_ticker') ?? const [];
   Future<void> setCachedTicker(List<String> v) async => _prefs.setStringList('amadi_cached_ticker', v);
 
+  /// Slow zoom and pan on the power-on welcome photos (off for TVs that struggle).
+  bool get welcomeMotion => _prefs.getBool('amadi_welcome_motion') ?? true;
+  Future<void> setWelcomeMotion(bool v) async {
+    await _prefs.setBool('amadi_welcome_motion', v);
+    notifyListeners();
+  }
+
   /// Hides Apple TV, Prime Video and JioHotstar from the dock.
   bool get youtubeOnly => _prefs.getBool('amadi_youtube_only') ?? false;
   Future<void> setYoutubeOnly(bool v) async {
