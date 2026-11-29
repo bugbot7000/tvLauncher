@@ -103,6 +103,10 @@ class _AppInstallerPageState extends State<AppInstallerPage> {
     setState(() => _headline = 'Setting up apps');
 
     final base = (await getExternalStorageDirectory()) ?? await getApplicationSupportDirectory();
+    // Downloads run one after another; as soon as an app is downloaded its install
+    // starts in the background and the next download begins straight away. Installs
+    // still run one at a time (chained), in the same order.
+    Future<void> installChain = Future<void>.value();
     for (final job in _jobs) {
       final have = await AmadiBridge.installedVersion(job.package);
       // Keep every TV on the EXACT Drive version: reinstall if the installed
@@ -117,9 +121,15 @@ class _AppInstallerPageState extends State<AppInstallerPage> {
         continue;
       }
       final dir = Directory('${base.path}/dl/${job.package}')..createSync(recursive: true);
+      void cleanUp() {
+        try {
+          dir.deleteSync(recursive: true);
+        } catch (_) {}
+      }
+
+      final paths = <String>[];
       try {
         final total = job.files.length;
-        final paths = <String>[];
         for (var i = 0; i < total; i++) {
           final f = job.files[i];
           final out = File('${dir.path}/${f['name']}');
@@ -137,24 +147,35 @@ class _AppInstallerPageState extends State<AppInstallerPage> {
               }));
           paths.add(out.path);
         }
-        setState(() => job.status = 'Installing ${job.label}…');
-        final r = await AmadiBridge.installApks(paths);
-        setState(() {
-          job.failed = r != 'ok';
-          job.status = r == 'ok' ? 'Installed' : 'Failed: $r';
-          job.progress = r == 'ok' ? 1 : job.progress;
-        });
       } catch (e) {
         setState(() {
           job.failed = true;
           job.status = 'Download failed. Try again later.';
         });
-      } finally {
-        try {
-          dir.deleteSync(recursive: true);
-        } catch (_) {}
+        cleanUp();
+        continue;
       }
+      setState(() => job.status = 'Waiting to install ${job.label}…');
+      installChain = installChain.then((_) async {
+        setState(() => job.status = 'Installing ${job.label}…');
+        try {
+          final r = await AmadiBridge.installApks(paths);
+          setState(() {
+            job.failed = r != 'ok';
+            job.status = r == 'ok' ? 'Installed' : 'Failed: $r';
+            job.progress = r == 'ok' ? 1 : job.progress;
+          });
+        } catch (e) {
+          setState(() {
+            job.failed = true;
+            job.status = 'Failed: $e';
+          });
+        } finally {
+          cleanUp();
+        }
+      });
     }
+    await installChain;
     final anyFailed = _jobs.any((j) => j.failed);
     setState(() {
       _running = false;
