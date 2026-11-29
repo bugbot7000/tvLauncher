@@ -153,22 +153,10 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
   }
 
   void _startDrift() {
+    // Moving background removed: the TVs can't handle it. Photos stay still.
     _driftTimer?.cancel();
+    _driftTimer = null;
     _drift.value = 0;
-    _driftClock
-      ..reset()
-      ..start();
-    _driftTimer = Timer.periodic(const Duration(milliseconds: 50), (_) {
-      if (!mounted || _welcome) return;
-      // Switched off in settings: settle the photo back to still.
-      if (!context.read<AmadiSettings>().welcomeMotion) {
-        if (_drift.value != 0) _drift.value = 0;
-        return;
-      }
-      // Nothing to draw while an app is in front.
-      if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
-      _drift.value = _driftClock.elapsedMilliseconds / 1000.0;
-    });
   }
 
   void _stopDrift() {
