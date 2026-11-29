@@ -307,17 +307,23 @@ public final class AmadiBridge {
         int i = 0;
         for (String p : paths) {
             java.io.File f = new java.io.File(p);
-            // The system installer may not read the launcher's own storage (SELinux), and on some
-            // TVs (Onwa) the shell can't either, so each file is pushed to /data/local/tmp over
-            // ADB first, exactly like a normal "adb install".
-            String tmp = "/data/local/tmp/amadi_" + i + ".apk";
-            String pe = AmadiSelfAdb.push(c, f, tmp);
-            if (pe != null) {
-                AmadiSelfAdb.shell(c, "rm -f " + tmp + "; pm install-abandon " + session);
-                return "copy failed: " + pe;
+            String base = (i++) + "_" + f.getName();
+            String w;
+            // 1) Let the installer read the downloaded file where it is: no copy, no extra space,
+            //    nothing large sent over ADB (pushing YouTube's 62 MB file over ADB failed).
+            w = AmadiSelfAdb.shell(c, "pm install-write -S " + f.length() + " " + session + " a" + base + " '" + p + "'");
+            if (w == null || !w.contains("Success")) {
+                // 2) If the shell can't read the launcher's storage, copy it to /data/local/tmp first.
+                String tmp = "/data/local/tmp/amadi_" + i + ".apk";
+                w = AmadiSelfAdb.shell(c, "cp '" + p + "' " + tmp + " && pm install-write -S " + f.length()
+                        + " " + session + " b" + base + " " + tmp + "; rm -f " + tmp);
+                if (w == null || !w.contains("Success")) {
+                    // 3) Last resort: send it over the TV's own ADB, like "adb push".
+                    String pe = AmadiSelfAdb.push(c, f, tmp);
+                    w = pe != null ? "copy failed: " + pe : AmadiSelfAdb.shell(c, "pm install-write -S " + f.length()
+                            + " " + session + " c" + base + " " + tmp + "; rm -f " + tmp);
+                }
             }
-            String w = AmadiSelfAdb.shell(c, "pm install-write -S " + f.length()
-                    + " " + session + " " + (i++) + "_" + f.getName() + " " + tmp + "; rm -f " + tmp);
             if (w == null || !w.contains("Success")) {
                 AmadiSelfAdb.shell(c, "pm install-abandon " + session);
                 return "write failed: " + (w == null ? AmadiSelfAdb.lastError() : w.trim());
