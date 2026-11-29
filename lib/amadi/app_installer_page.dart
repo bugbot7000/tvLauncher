@@ -56,6 +56,12 @@ class _AppInstallerPageState extends State<AppInstallerPage> {
     _run();
   }
 
+  // The screen can now be left while work is still running; ignore updates after that.
+  @override
+  void setState(VoidCallback fn) {
+    if (mounted) super.setState(fn);
+  }
+
   @override
   void dispose() {
     AmadiBridge.wifiHighPerf(false);
@@ -74,7 +80,10 @@ class _AppInstallerPageState extends State<AppInstallerPage> {
     }
     Map<String, dynamic> manifest;
     try {
-      manifest = await _withRetry(() async => jsonDecode(await _getText(driveDownloadUrl(manifestId))) as Map<String, dynamic>);
+      // At power-on (closeAlways) give up after about a minute without internet; when
+      // staff start it, keep trying longer.
+      manifest = await _withRetry(() async => jsonDecode(await _getText(driveDownloadUrl(manifestId))) as Map<String, dynamic>,
+          attempts: widget.closeAlways ? 3 : 30);
     } catch (e) {
       setState(() {
         _headline = 'Could not download the app list. Check the Wi-Fi and try again.';
@@ -157,9 +166,10 @@ class _AppInstallerPageState extends State<AppInstallerPage> {
     }
   }
 
-  Future<T> _withRetry<T>(Future<T> Function() f) async {
+  Future<T> _withRetry<T>(Future<T> Function() f, {int attempts = 30}) async {
     Object? last;
-    for (var attempt = 0; attempt < 30; attempt++) {
+    for (var attempt = 0; attempt < attempts; attempt++) {
+      if (!mounted) break; // left the screen (Back): stop trying
       try {
         return await f();
       } catch (e) {
@@ -167,7 +177,7 @@ class _AppInstallerPageState extends State<AppInstallerPage> {
         await Future<void>.delayed(Duration(seconds: (3 + attempt * 3).clamp(3, 30)));
       }
     }
-    throw last!;
+    throw last ?? StateError('cancelled');
   }
 
   Future<String> _getText(Uri url) async {
@@ -175,7 +185,7 @@ class _AppInstallerPageState extends State<AppInstallerPage> {
     try {
       final res = await (await client.getUrl(url)).close();
       if (res.statusCode != 200) throw HttpException('HTTP ${res.statusCode}');
-      return await res.transform(utf8.decoder).join();
+      return await res.transform(utf8.decoder).join().timeout(const Duration(seconds: 30));
     } finally {
       client.close(force: true);
     }
@@ -215,8 +225,9 @@ class _AppInstallerPageState extends State<AppInstallerPage> {
 
   @override
   Widget build(BuildContext context) {
+    // Back always works: a guest must never be stuck on this screen (e.g. no Wi-Fi).
     return PopScope(
-      canPop: !_running,
+      canPop: true,
       child: Scaffold(
         backgroundColor: const Color(0xFF0E1A1A),
         body: Padding(
