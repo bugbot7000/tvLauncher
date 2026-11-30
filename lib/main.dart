@@ -25,6 +25,9 @@ import 'package:flauncher/providers/apps_service.dart';
 import 'package:flauncher/providers/launcher_state.dart';
 import 'package:flauncher/providers/network_service.dart';
 import 'package:flauncher/providers/settings_service.dart';
+import 'package:flauncher/providers/brightness_service.dart';
+import 'package:flauncher/providers/wallpaper_service.dart';
+import 'package:flauncher/providers/watch_next_service.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -38,10 +41,6 @@ import 'flauncher_app.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // Keep few decoded pictures around (each photo is ~4.4 MB once opened; the TVs have
-  // ~440 MB of RAM). Pictures on screen are kept regardless of this limit.
-  PaintingBinding.instance.imageCache.maximumSize = 24;
-  PaintingBinding.instance.imageCache.maximumSizeBytes = 12 << 20;
   initializeDateFormatting();
 
   final sharedPreferences = await SharedPreferences.getInstance();
@@ -65,8 +64,23 @@ Future<void> main() async {
         ChangeNotifierProvider(create: (_) => AppsService(fLauncherChannel, fLauncherDatabase)),
         ChangeNotifierProvider(create: (_) => LauncherState()),
         ChangeNotifierProvider(create: (_) => NetworkService(fLauncherChannel)),
-        // Arc Launcher's wallpaper, brightness-schedule and Watch Next services are not
-        // started: the Amadi home screen doesn't use them (they woke up every 1-5 minutes).
+        ChangeNotifierProvider(
+            create: (context) {
+              SettingsService settingsService = Provider.of(context, listen: false);
+              return WallpaperService(settingsService);
+            }
+        ),
+        ChangeNotifierProvider(
+            create: (_) => BrightnessService(sharedPreferences),
+            lazy: false
+        ),
+        ChangeNotifierProvider(
+            create: (context) {
+              final settingsService = Provider.of<SettingsService>(context, listen: false);
+              return WatchNextService(fLauncherChannel, settingsService: settingsService);
+            },
+            lazy: false
+        ),
       ],
       child: FLauncherApp()
     )
