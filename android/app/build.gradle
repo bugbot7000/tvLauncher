@@ -115,21 +115,19 @@ android {
     splits {
         abi {
             // https://stackoverflow.com/a/39950584/21037183
-            enable gradle.startParameter.taskNames.any {
+            // AMADI_ARMV7_ONLY: the room TVs are all 32-bit ARM, so the Amadi CI builds one
+            // APK with only that (flutter --target-platform android-arm): no ABI splits.
+            def armv7Only = System.getenv("AMADI_ARMV7_ONLY") == "true"
+            enable !armv7Only && gradle.startParameter.taskNames.any {
                 it.startsWith("assemble") && it.endsWith("Release")
             }
             reset()
             // CI publishes arm-only APKs; local release builds keep x86 for emulators.
-            // AMADI_ARMV7_ONLY: the room TVs are all 32-bit ARM, so CI builds only that
-            // (one Dart compile instead of two, no universal APK): much faster builds.
-            def armv7Only = System.getenv("AMADI_ARMV7_ONLY") == "true"
-            def releaseAbis = armv7Only
-                ? ["armeabi-v7a"]
-                : System.getenv("CI") == "true"
-                    ? ["arm64-v8a", "armeabi-v7a"]
-                    : ["arm64-v8a", "armeabi-v7a", "x86", "x86_64"]
+            def releaseAbis = System.getenv("CI") == "true"
+                ? ["arm64-v8a", "armeabi-v7a"]
+                : ["arm64-v8a", "armeabi-v7a", "x86", "x86_64"]
             include(*releaseAbis)
-            universalApk !armv7Only
+            universalApk true
         }
     }
 
