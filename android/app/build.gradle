@@ -135,6 +135,13 @@ android {
         resources {
             excludes += ["META-INF/LICENSE.md", "META-INF/LICENSE-notice.md", "META-INF/NOTICE.md"]
         }
+        // Amadi CI (armv7 only): leave out other chips' native files, so every TV runs the
+        // APK as 32-bit ARM (the only code it contains), same as the old armv7 split APK.
+        if (System.getenv("AMADI_ARMV7_ONLY") == "true") {
+            jniLibs {
+                excludes += ["lib/arm64-v8a/**", "lib/x86/**", "lib/x86_64/**"]
+            }
+        }
     }
 
     compileOptions {

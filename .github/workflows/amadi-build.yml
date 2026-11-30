@@ -57,7 +57,9 @@ jobs:
           mkdir -p out
           # Single APK (no splits); it only contains the 32-bit ARM code.
           find build/app/outputs -name 'arc-launcher-universal-*release.apk' -exec cp {} out/amadi-tv-${GITHUB_RUN_NUMBER}-armv7.apk \;
-          unzip -l out/amadi-tv-${GITHUB_RUN_NUMBER}-armv7.apk | grep 'lib/' || true
+          # Must contain only 32-bit ARM native code.
+          unzip -l out/amadi-tv-${GITHUB_RUN_NUMBER}-armv7.apk | grep ' lib/' || true
+          ! unzip -l out/amadi-tv-${GITHUB_RUN_NUMBER}-armv7.apk | grep -E ' lib/(arm64|x86)'
           ls -la out build/app/outputs/flutter-apk || true
           test -f out/amadi-tv-${GITHUB_RUN_NUMBER}-armv7.apk
 
