@@ -256,7 +256,7 @@ class _AppInstallerPageState extends State<AppInstallerPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(_headline, style: const TextStyle(color: Colors.white, fontSize: 28, fontFamily: 'Playfair Display')),
+              Text(_headline, style: const TextStyle(color: Colors.white, fontSize: 28, fontFamily: 'Playfair Display', fontWeight: FontWeight.w500)),
               const SizedBox(height: 8),
               Text(_running ? 'Please leave the TV on. This can take a few minutes.' : 'Press Back to close.',
                   style: const TextStyle(color: Colors.white70, fontSize: 14)),

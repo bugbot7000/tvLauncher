@@ -3,7 +3,6 @@
  * Power-on welcome over the blurred sunset video, then the home screen.
  */
 import 'dart:async';
-import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -11,6 +10,7 @@ import 'package:flauncher/models/app.dart';
 import 'package:flauncher/providers/apps_service.dart';
 import 'package:flauncher/providers/network_service.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
@@ -60,12 +60,12 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
   late final AnimationController _wallFade;
   late final AnimationController _pulse;
   Timer? _wallTimer;
-  /// Home screen photo drift (slow zoom and pan, "Ken Burns"): seconds since it started.
-  /// Updated ~20 times a second by a timer, only while the home screen is in front (not on
-  /// the welcome, not while an app is open).
-  final ValueNotifier<double> _drift = ValueNotifier<double>(0);
-  final Stopwatch _driftClock = Stopwatch();
-  Timer? _driftTimer;
+  /// While another app (YouTube etc.) is in front, the photos are not drawn at all so
+  /// their memory can be freed; they come back when the home screen does.
+  bool _photosHidden = false;
+  /// The parts of the home screen are drawn almost invisibly for the first moments of the
+  /// welcome (so their artwork and shaders are ready), then not drawn at all until needed.
+  bool _warmDone = false;
   bool _welcome = true;
   final FocusNode _rootFocus = FocusNode(debugLabel: 'amadi-root');
   final FocusNode _firstTileFocus = FocusNode(debugLabel: 'amadi-dock-0');
@@ -121,10 +121,10 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
         _intro.value = 1;
         _countUp.value = 1;
         _firstTileFocus.requestFocus();
-        _startDrift();
       } else {
         _intro.forward();
         _pulse.repeat(reverse: true);
+        _warmUp();
       }
       if (!mounted) return;
       final settings = context.read<AmadiSettings>();
@@ -152,17 +152,12 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     });
   }
 
-  void _startDrift() {
-    // Moving background removed: the TVs can't handle it. Photos stay still.
-    _driftTimer?.cancel();
-    _driftTimer = null;
-    _drift.value = 0;
-  }
-
-  void _stopDrift() {
-    _driftTimer?.cancel();
-    _driftTimer = null;
-    _driftClock.stop();
+  /// Start (or restart) the warm-up: home screen parts drawn faintly for 3 seconds.
+  void _warmUp() {
+    _warmDone = false;
+    Future<void>.delayed(const Duration(seconds: 3), () {
+      if (mounted && _welcome) setState(() => _warmDone = true);
+    });
   }
 
   void _showWelcome() {
@@ -177,7 +172,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     _countUp.value = 0;
     _intro.forward(from: 0);
     _rootFocus.requestFocus();
-    _stopDrift();
+    _warmUp();
   }
 
   void _dismissWelcome() {
@@ -185,7 +180,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     AmadiBridge.markWelcomeShown();
     setState(() => _welcome = false);
     _pulse.stop();
-    _startDrift();
+    _warmDone = false;
     _reveal.forward();
     // Start counting as the clock begins to glide in.
     Future<void>.delayed(const Duration(milliseconds: 450), () {
@@ -240,6 +235,11 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     });
   }
 
+  void _freeImages() {
+    PaintingBinding.instance.imageCache.clear();
+    PaintingBinding.instance.imageCache.clearLiveImages();
+  }
+
   void _cancelOffWarning() {
     _offTimer?.cancel();
     if (mounted && _offWarning) setState(() => _offWarning = false);
@@ -250,11 +250,28 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     // While an app (YouTube etc.) is in front, give its memory back: this TV has ~440 MB RAM.
     if (state == AppLifecycleState.paused) {
       _cancelOffWarning();
-      PaintingBinding.instance.imageCache.clear();
-      PaintingBinding.instance.imageCache.clearLiveImages();
+      if (mounted && !_photosHidden) {
+        // Stop drawing the photos, build one frame without them (frames are normally off
+        // while another app is in front), then drop them from memory.
+        setState(() => _photosHidden = true);
+        SchedulerBinding.instance.scheduleForcedFrame();
+        SchedulerBinding.instance.addPostFrameCallback((_) => _freeImages());
+      } else {
+        _freeImages();
+      }
     }
     // Back on the home screen (e.g. after closing an app): re-check the guest name.
     if (state == AppLifecycleState.resumed && mounted) {
+      if (_photosHidden) {
+        // Decode the current photo first so it appears in one piece, then show it.
+        final path = _kWallpapers[_wallIndex];
+        Future.wait([
+          precacheImage(AssetImage(path), context),
+          if (_welcome) precacheImage(AssetImage(_blurOf(path)), context),
+        ]).whenComplete(() {
+          if (mounted) setState(() => _photosHidden = false);
+        });
+      }
       _lastInput = DateTime.now();
       context.read<GuestService>().refresh();
       context.read<TickerService>().refresh();
@@ -274,8 +291,6 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     _wallFade.dispose();
     _pulse.dispose();
     _wallTimer?.cancel();
-    _driftTimer?.cancel();
-    _drift.dispose();
     _rootFocus.dispose();
     _firstTileFocus.dispose();
     super.dispose();
@@ -314,15 +329,10 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
                 return Stack(
                   fit: StackFit.expand,
                   children: [
-                    RepaintBoundary(
-                      child: ValueListenableBuilder<double>(
-                        valueListenable: _drift,
-                        builder: (_, secs, __) => _background(t, secs),
-                      ),
-                    ),
+                    RepaintBoundary(child: _background(t)),
                     // Darken slightly so text stays readable on bright frames.
                     Container(color: _kTeal.withOpacity(0.18 + 0.2 * (1 - t))),
-                    if (t > 0) IgnorePointer(child: Opacity(opacity: t, child: const _Scrims())),
+                    if (t > 0) IgnorePointer(child: _Scrims(t)),
                     IgnorePointer(
                       ignoring: _welcome,
                       child: _homeUi(settings, online, weather, _reveal.value),
@@ -335,11 +345,12 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
                         bottom: 32,
                         child: RepaintBoundary(child: AnimatedBuilder(
                           animation: _pulse,
-                          builder: (_, __) => Opacity(
-                            opacity: (_intro.value * 2 - 1).clamp(0.0, 1.0) * (0.25 + 0.7 * _pulse.value),
-                            child: const Text('Press any button to continue',
-                                textAlign: TextAlign.center, style: TextStyle(color: Colors.white, fontSize: 15)),
-                          ),
+                          builder: (_, __) => Text('Press any button to continue',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                  color: Colors.white.withOpacity(
+                                      (_intro.value * 2 - 1).clamp(0.0, 1.0) * (0.25 + 0.7 * _pulse.value)),
+                                  fontSize: 15)),
                         )),
                       ),
                     if (_offWarning) _offWarningPanel(),
@@ -376,48 +387,35 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     });
   }
 
-  Widget _background(double t, double secs) {
-    Widget img(String p) => Image.asset(
+  Widget _background(double t) {
+    if (_photosHidden) return const SizedBox.expand();
+    // Fades are drawn by painting each photo with transparency (no extra full-screen
+    // layer per frame, which these TV GPUs are slow at).
+    Widget img(String p, double o) => Image.asset(
           p,
+          key: ValueKey<String>(p), // keeps each photo's widget when the list changes
           fit: BoxFit.cover,
           width: double.infinity,
           height: double.infinity,
           gaplessPlayback: true,
+          opacity: o >= 1 ? null : AlwaysStoppedAnimation<double>(o),
           errorBuilder: (_, __, ___) => Container(color: _kTeal),
         );
     // Pre-blurred copies are faded instead of blurring live (the TV GPU is too slow).
-    Widget layer(int i) {
+    List<Widget> layer(int i, double a) {
       final path = _kWallpapers[i];
-      final stack = Stack(fit: StackFit.expand, children: [
+      return [
         // While only the welcome shows, the blurred copy covers the sharp one completely,
-        // so skip drawing the sharp photo underneath (cheaper on these slow TVs).
-        if (t > 0) img(path),
-        if (t < 1) Opacity(opacity: (1 - t).clamp(0.0, 1.0), child: img(_blurOf(path))),
-      ]);
-      // Home screen drift: a slow zoom (up to 12%) and pan that swings out and back over
-      // 40 seconds, starting from still, in a different direction for each photo. Nothing
-      // moves on the welcome (t = 0); it fades in as the home screen appears (t -> 1).
-      final amp = t;
-      if (amp <= 0 || secs <= 0) return stack;
-      final s = 0.5 - 0.5 * math.cos(2 * math.pi * secs / 40.0);
-      const dirs = [Offset(1, 0.4), Offset(-1, 0.3), Offset(0.6, -1), Offset(-0.5, -0.8), Offset(1, -0.5), Offset(-1, -0.4), Offset(0.3, 1)];
-      final d = dirs[i % dirs.length];
-      final scale = 1 + amp * 0.12 * s;
-      return ClipRect(
-        child: Transform(
-          alignment: Alignment.center,
-          transform: Matrix4.identity()
-            ..scale(scale, scale)
-            ..translate(amp * d.dx * 40 * s, amp * d.dy * 26 * s),
-          child: stack,
-        ),
-      );
+        // so skip drawing the sharp photo underneath.
+        if (t > 0 && a > 0) img(path, a),
+        if (t < 1 && a > 0) img(_blurOf(path), (a * (1 - t)).clamp(0.0, 1.0)),
+      ];
     }
 
     final f = Curves.easeInOut.transform(_wallFade.value);
     return Stack(fit: StackFit.expand, children: [
-      if (f < 1) layer(_prevWallIndex),
-      Opacity(opacity: f, child: layer(_wallIndex)),
+      if (f < 1) ...layer(_prevWallIndex, 1),
+      ...layer(_wallIndex, f),
     ]);
   }
 
@@ -441,25 +439,18 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
           child: Text('Welcome to $_kResortName',
               maxLines: 1, softWrap: false, style: TextStyle(color: Colors.white, fontSize: 15, shadows: shadows))));
       if (room.isNotEmpty && t > 0) {
-        lines.add(Opacity(
-            opacity: t,
-            child: Text('Room $room',
-                style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w600, height: 1.4, shadows: shadows))));
+        lines.add(Text('Room $room',
+            style: TextStyle(color: Colors.white.withOpacity(t), fontSize: 22, fontWeight: FontWeight.w600, height: 1.4, shadows: shadows)));
       }
     } else {
       if (t < 1) {
-        lines.add(Opacity(
-          opacity: 1 - t,
-          child: const Text('Welcome to $_kResortName',
-              style: TextStyle(fontFamily: _kSerif, color: Colors.white, fontSize: 24, fontWeight: FontWeight.w500)),
-        ));
+        lines.add(Text('Welcome to $_kResortName',
+            style: TextStyle(fontFamily: _kSerif, color: Colors.white.withOpacity(1 - t), fontSize: 24, fontWeight: FontWeight.w500)));
       }
       // Empty room: the corner still shows which room this is.
       if (room.isNotEmpty && t > 0) {
-        lines.add(Opacity(
-            opacity: t,
-            child: Text('Room $room',
-                style: TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.w600, shadows: shadows))));
+        lines.add(Text('Room $room',
+            style: TextStyle(color: Colors.white.withOpacity(t), fontSize: 28, fontWeight: FontWeight.w600, shadows: shadows)));
       }
     }
     if (lines.isEmpty) return const SizedBox.shrink();
@@ -500,9 +491,10 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
   /// from the right, the dock rises from the bottom, then the ticker fades in.
   Widget _homeUi(AmadiSettings settings, bool online, WeatherService weather, double r) {
     double phase(double a, double b) => Curves.easeOutCubic.transform(((r - a) / (b - a)).clamp(0.0, 1.0));
-    // Never fully 0: at 1/255 the parts are still drawn (invisibly) during the
-    // welcome, so artwork, text and shaders are ready before the animation starts.
-    const warm = 0.005;
+    // For the first seconds of the welcome the parts are drawn at 1/255 (invisibly) so
+    // artwork, text and shaders are ready; after that they are not drawn at all (an
+    // invisible layer still costs the TV a full redraw on every frame of the welcome).
+    final warm = _warmDone ? 0.0 : 0.005;
     final clock = phase(0.30, 0.80);
     final dock = phase(0.35, 0.75);
     final ticker = phase(0.75, 1.0);
@@ -1060,18 +1052,24 @@ class _TickerState extends State<_Ticker> with SingleTickerProviderStateMixin {
     return SizedBox(
       height: 44,
       child: Column(mainAxisSize: MainAxisSize.min, children: [
-        FadeTransition(
-          opacity: _fade,
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(_iconFor(msg), color: Colors.white, size: 22, shadows: _kShadow),
+        AnimatedBuilder(
+          animation: _fade,
+          builder: (_, __) {
+          final a = _fade.value;
+          final sh = a >= 1
+              ? _kShadow
+              : [for (final x in _kShadow) Shadow(color: x.color.withOpacity(x.color.opacity * a), blurRadius: x.blurRadius, offset: x.offset)];
+          return Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(_iconFor(msg), color: Colors.white.withOpacity(a), size: 22, shadows: sh),
             const SizedBox(width: 10),
             Flexible(
               child: Text(msg,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w500, shadows: _kShadow)),
+                  style: TextStyle(color: Colors.white.withOpacity(a), fontSize: 20, fontWeight: FontWeight.w500, shadows: sh)),
             ),
-          ]),
+          ]);
+          },
         ),
         const SizedBox(height: 6),
         if (msgs.length > 1)
@@ -1096,10 +1094,11 @@ class _TickerState extends State<_Ticker> with SingleTickerProviderStateMixin {
 /// Soft dark gradients at the top and bottom so white text stays readable on
 /// bright wallpapers.
 class _Scrims extends StatelessWidget {
-  const _Scrims();
+  final double a;
+  const _Scrims(this.a);
   @override
   Widget build(BuildContext context) {
-    return const Stack(fit: StackFit.expand, children: [
+    return Stack(fit: StackFit.expand, children: [
       Align(
         alignment: Alignment.topCenter,
         child: FractionallySizedBox(
@@ -1110,7 +1109,7 @@ class _Scrims extends StatelessWidget {
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
-                colors: [Color(0x73000000), Color(0x00000000)],
+                colors: [const Color(0x73000000).withOpacity(0.45 * a), const Color(0x00000000)],
               ),
             ),
           ),
@@ -1126,7 +1125,7 @@ class _Scrims extends StatelessWidget {
               gradient: LinearGradient(
                 begin: Alignment.bottomCenter,
                 end: Alignment.topCenter,
-                colors: [Color(0x66000000), Color(0x00000000)],
+                colors: [const Color(0x66000000).withOpacity(0.40 * a), const Color(0x00000000)],
               ),
             ),
           ),
