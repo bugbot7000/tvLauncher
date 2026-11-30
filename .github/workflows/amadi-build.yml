@@ -48,23 +48,22 @@ jobs:
           SIGNING_KEYSTORE_PASSWORD: ${{ secrets.AMADI_KEYSTORE_PASSWORD }}
           SIGNING_KEY_ALIAS: ${{ secrets.AMADI_KEY_ALIAS }}
           SIGNING_KEY_PASSWORD: ${{ secrets.AMADI_KEY_PASSWORD }}
+          AMADI_ARMV7_ONLY: "true"
         run: |
-          flutter build apk --release --flavor github \
+          # Only the 32-bit ARM build the room TVs use (one Dart compile, no universal APK).
+          flutter build apk --release --flavor github --target-platform android-arm \
             --build-number=$((5000 + GITHUB_RUN_NUMBER)) \
             --build-name=amadi-${GITHUB_RUN_NUMBER}
           mkdir -p out
-          cp build/app/outputs/flutter-apk/arc-launcher-universal-release.apk out/amadi-tv-${GITHUB_RUN_NUMBER}.apk 2>/dev/null \
-            || find build/app/outputs -name 'arc-launcher-universal-*release.apk' -exec cp {} out/amadi-tv-${GITHUB_RUN_NUMBER}.apk \;
-          # 32-bit ARM build for the room TVs (much smaller than the universal APK)
           find build/app/outputs -name 'arc-launcher-armeabi-v7a-*release.apk' -exec cp {} out/amadi-tv-${GITHUB_RUN_NUMBER}-armv7.apk \;
           ls -la out build/app/outputs/flutter-apk || true
-          test -f out/amadi-tv-${GITHUB_RUN_NUMBER}.apk
+          test -f out/amadi-tv-${GITHUB_RUN_NUMBER}-armv7.apk
 
       - uses: actions/upload-artifact@v4
         with:
           name: amadi-tv-apk
           path: out/*.apk
-          retention-days: 30
+          retention-days: 7
 
       - name: Publish as a downloadable release
         uses: softprops/action-gh-release@v2

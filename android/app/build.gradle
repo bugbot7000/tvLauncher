@@ -120,11 +120,16 @@ android {
             }
             reset()
             // CI publishes arm-only APKs; local release builds keep x86 for emulators.
-            def releaseAbis = System.getenv("CI") == "true"
-                ? ["arm64-v8a", "armeabi-v7a"]
-                : ["arm64-v8a", "armeabi-v7a", "x86", "x86_64"]
+            // AMADI_ARMV7_ONLY: the room TVs are all 32-bit ARM, so CI builds only that
+            // (one Dart compile instead of two, no universal APK): much faster builds.
+            def armv7Only = System.getenv("AMADI_ARMV7_ONLY") == "true"
+            def releaseAbis = armv7Only
+                ? ["armeabi-v7a"]
+                : System.getenv("CI") == "true"
+                    ? ["arm64-v8a", "armeabi-v7a"]
+                    : ["arm64-v8a", "armeabi-v7a", "x86", "x86_64"]
             include(*releaseAbis)
-            universalApk true
+            universalApk !armv7Only
         }
     }
 
