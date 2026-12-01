@@ -168,6 +168,15 @@ public final class AmadiBridge {
                     }).start();
                     break;
                 }
+                case "installerBegin":
+                    // Only one app installer at a time in this app, even if the launcher's
+                    // screen was opened twice (e.g. by the boot starter and as Home).
+                    result.success(INSTALLER_BUSY.compareAndSet(false, true));
+                    break;
+                case "installerEnd":
+                    INSTALLER_BUSY.set(false);
+                    result.success(true);
+                    break;
                 case "installApks": {
                     // Installs one app from its downloaded APK files (base + splits)
                     // through the TV's own ADB. Returns "ok" or the error text.
@@ -290,7 +299,18 @@ public final class AmadiBridge {
         return mm.find() ? mm.group(1) : "";
     }
 
+    static final java.util.concurrent.atomic.AtomicBoolean INSTALLER_BUSY =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    private static final Object INSTALL_LOCK = new Object();
+
     static String installApks(Context c, java.util.List<String> paths) {
+        // One install at a time across the whole app.
+        synchronized (INSTALL_LOCK) {
+            return installApksLocked(c, paths);
+        }
+    }
+
+    private static String installApksLocked(Context c, java.util.List<String> paths) {
         if (paths == null || paths.isEmpty()) return "no files";
         long total = 0;
         for (String p : paths) total += new java.io.File(p).length();

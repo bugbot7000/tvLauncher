@@ -62,13 +62,40 @@ class _AppInstallerPageState extends State<AppInstallerPage> {
     if (mounted) super.setState(fn);
   }
 
+  bool _haveLock = false;
+
   @override
   void dispose() {
     AmadiBridge.wifiHighPerf(false);
+    // The lock is released when the run itself ends (it keeps going if the screen is
+    // closed with Back), never here: a second installer must not start meanwhile.
     super.dispose();
   }
 
   Future<void> _run() async {
+    // Two installers at once used to download into the same folder and delete each
+    // other's files ("file not found" for YouTube). Only one may run.
+    _haveLock = await AmadiBridge.installerBegin();
+    if (!_haveLock) {
+      setState(() {
+        _headline = 'Apps are already being installed on this TV.';
+        _running = false;
+      });
+      if (widget.closeAlways || widget.closeWhenDone) {
+        await Future<void>.delayed(const Duration(seconds: 2));
+        if (mounted) Navigator.of(context).maybePop();
+      }
+      return;
+    }
+    try {
+      await _runLocked();
+    } finally {
+      AmadiBridge.installerEnd();
+      _haveLock = false;
+    }
+  }
+
+  Future<void> _runLocked() async {
     AmadiBridge.wifiHighPerf(true);
     final manifestId = context.read<AmadiSettings>().appsManifestId;
     if (manifestId.isEmpty) {
@@ -102,7 +129,13 @@ class _AppInstallerPageState extends State<AppInstallerPage> {
     }
     setState(() => _headline = 'Setting up apps');
 
-    final base = (await getExternalStorageDirectory()) ?? await getApplicationSupportDirectory();
+    final storage = (await getExternalStorageDirectory()) ?? await getApplicationSupportDirectory();
+    // Leftovers from an installer that was cut off (TV turned off etc.) only waste space.
+    try {
+      final old = Directory('${storage.path}/dl');
+      if (old.existsSync()) old.deleteSync(recursive: true);
+    } catch (_) {}
+    final base = storage;
     // Downloads run one after another; as soon as an app is downloaded its install
     // starts in the background and the next download begins straight away. Installs
     // still run one at a time (chained), in the same order.

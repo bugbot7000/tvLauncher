@@ -111,6 +111,22 @@ class AmadiBridge {
     }
   }
 
+  /// Claims the app installer for this TV; false if another installer screen is
+  /// already running (the launcher screen can exist twice right after a restart).
+  static Future<bool> installerBegin() async {
+    try {
+      return await _channel.invokeMethod<bool>('installerBegin') ?? true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  static Future<void> installerEnd() async {
+    try {
+      await _channel.invokeMethod('installerEnd');
+    } catch (_) {}
+  }
+
   /// Installs an app from downloaded APK files (base first, then splits). "ok" or an error.
   static Future<String> installApks(List<String> paths) async {
     try {

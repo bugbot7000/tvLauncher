@@ -125,7 +125,6 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
       } else {
         _intro.forward();
         _pulse.repeat(reverse: true);
-        _prepareHomePhoto();
       }
       if (!mounted) return;
       final settings = context.read<AmadiSettings>();
@@ -178,15 +177,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     _countUp.value = 0;
     _intro.forward(from: 0);
     _rootFocus.requestFocus();
-    _prepareHomePhoto();
     _stopDrift();
-  }
-
-  /// On the welcome only the blurred photo is drawn; open the sharp one now (kept in
-  /// memory) so the first frames of the change to the home screen don't wait for it.
-  void _prepareHomePhoto() {
-    if (!mounted) return;
-    precacheImage(AssetImage(_kWallpapers[_wallIndex]), context);
   }
 
   void _dismissWelcome() {
@@ -489,13 +480,11 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
                 constraints: BoxConstraints(maxWidth: (MediaQuery.of(context).size.width - 120) / scale),
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
-                  child: RepaintBoundary(
-                    child: IntrinsicWidth(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [for (final l in lines) Align(alignment: lineAlign, child: l)],
-                      ),
+                  child: IntrinsicWidth(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [for (final l in lines) Align(alignment: lineAlign, child: l)],
                     ),
                   ),
                 ),
@@ -542,7 +531,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
                   opacity: dock < warm ? warm : dock,
                   child: Transform.translate(
                     offset: Offset(0, 160 * (1 - dock)),
-                    child: RepaintBoundary(child: _Dock(firstFocus: _firstTileFocus, onOpenSettings: _openSettings, reveal: r)),
+                    child: _Dock(firstFocus: _firstTileFocus, onOpenSettings: _openSettings, reveal: r),
                   ),
                 ),
               ],
@@ -579,13 +568,9 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
         shadows: _kShadow,
         fontFeatures: [ui.FontFeature.tabularFigures()]);
     final v = Curves.easeOutCubic.transform(_countUp.value);
-    // Digits change ~20 times a second during the count-up (1.5 s = 30 steps); each change
-    // redraws the big shadowed text, so this saves most of that work and looks the same.
-    final steps = (_countUp.value * 30).floor() / 30;
-    final vd = _countUp.value >= 1 ? 1.0 : Curves.easeOutCubic.transform(steps);
     final h12 = _now.hour % 12 == 0 ? 12 : _now.hour % 12;
-    final h = (h12 * vd).round();
-    final m = (_now.minute * vd).round();
+    final h = (h12 * v).round();
+    final m = (_now.minute * v).round();
     String two(int n) => n.toString().padLeft(2, '0');
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -792,10 +777,7 @@ class _DockState extends State<_Dock> {
                   // Same widget structure at every frame so tiles keep their state.
                   return Opacity(
                     opacity: t >= 1 ? 1.0 : p.clamp(0.005, 1.0),
-                    child: Transform.translate(
-                        offset: Offset(0, t >= 1 ? 0 : 40 * (1 - p)),
-                        // Drawn once and reused while it moves/fades (smoother on these TVs).
-                        child: RepaintBoundary(child: tile)),
+                    child: Transform.translate(offset: Offset(0, t >= 1 ? 0 : 40 * (1 - p)), child: tile),
                   );
                 }),
               ],
