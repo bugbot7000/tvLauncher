@@ -99,6 +99,23 @@ class AmadiSettings extends ChangeNotifier {
   String get checkoutTime => _s('checkout_time', '11:00');
   Future<void> setCheckoutTime(String v) => _set('checkout_time', v.trim());
 
+  /// Checkout lock: from 5 minutes after checkout time until [unlockTime], streaming
+  /// apps are closed if the room's guest has changed (or can't be confirmed).
+  bool get checkoutLock => _prefs.getBool('amadi_checkout_lock') ?? true;
+  Future<void> setCheckoutLock(bool v) async {
+    await _prefs.setBool('amadi_checkout_lock', v);
+    notifyListeners();
+  }
+
+  String get unlockTime => _s('unlock_time', '12:15');
+  Future<void> setUnlockTime(String v) => _set('unlock_time', v.trim());
+
+  /// The room's guest name as last seen outside the checkout window (the guest
+  /// who may be checking out today).
+  String get preCheckoutGuest => _s('pre_guest', '');
+  bool get knowsPreCheckoutGuest => _prefs.containsKey('amadi_pre_guest');
+  Future<void> setPreCheckoutGuest(String v) async => _prefs.setString('amadi_pre_guest', v);
+
   String get breakfast => _s('breakfast', '8:30 to 10:30 AM');
   Future<void> setBreakfast(String v) => _set('breakfast', v.trim());
 

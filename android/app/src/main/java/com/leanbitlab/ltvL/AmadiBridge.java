@@ -65,6 +65,16 @@ public final class AmadiBridge {
                     result.success(m);
                     break;
                 }
+                case "checkoutLockState":
+                    result.success(AmadiCheckoutLock.state(activity));
+                    break;
+                case "checkoutLockDecide": {
+                    Number until = call.argument("until");
+                    String source = call.argument("source");
+                    AmadiCheckoutLock.decide(activity, until == null ? 0 : until.longValue(), source == null ? "launcher" : source);
+                    result.success(true);
+                    break;
+                }
                 case "signOutNow":
                     new Thread(() -> {
                         AmadiDeviceOwner.signOutAll(activity);

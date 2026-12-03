@@ -295,6 +295,13 @@ class _AmadiSettingsPageState extends State<AmadiSettingsPage> with WidgetsBindi
     return DateFormat('d MMM, h:mm a').format(DateTime.fromMillisecondsSinceEpoch(ms));
   }
 
+  String _lockStatus() {
+    final until = context.read<GuestService>().lockedUntil;
+    if (until == null) return 'Not paused now.';
+    final h = until.hour % 12 == 0 ? 12 : until.hour % 12;
+    return 'Paused now until $h:${until.minute.toString().padLeft(2, '0')} ${until.hour < 12 ? 'AM' : 'PM'}.';
+  }
+
   Widget _section(String title) => Padding(
         padding: const EdgeInsets.fromLTRB(16, 20, 16, 6),
         child: Text(title, style: const TextStyle(color: Color(0xFF9FE1CB), fontSize: 16, fontWeight: FontWeight.w500)),
@@ -343,6 +350,23 @@ class _AmadiSettingsPageState extends State<AmadiSettingsPage> with WidgetsBindi
               ));
             },
           ),
+          SwitchListTile(
+            title: const Text('Pause streaming apps at checkout'),
+            subtitle: Text('From 5 minutes after checkout time until ${s.unlockTime}, if the guest name has changed '
+                'or is empty (or the sheet can\'t be read). ${_lockStatus()}'),
+            value: s.checkoutLock,
+            onChanged: (v) async {
+              await s.setCheckoutLock(v);
+              if (!v && mounted) await context.read<GuestService>().unlockNow();
+            },
+          ),
+          _row('Streaming apps unlock at (24h)', s.unlockTime,
+              () => _editText('Unlock time (HH:MM, 24h)', s.unlockTime, s.setUnlockTime)),
+          if (context.read<GuestService>().isLocked)
+            _row('Unlock streaming apps now', 'Ends today\'s checkout pause on this TV', () async {
+              await context.read<GuestService>().unlockNow();
+              if (mounted) setState(() {});
+            }),
           SwitchListTile(
             title: const Text('Show only YouTube'),
             subtitle: const Text('Hides Apple TV, Prime Video and JioHotstar. Turns off by itself when the guest changes.'),

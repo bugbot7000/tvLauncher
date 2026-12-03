@@ -19,6 +19,7 @@ import android.os.IBinder;
 public class AmadiWifiService extends Service {
     private WifiManager.WifiLock lock;
     private android.content.BroadcastReceiver screenOn;
+    private android.os.HandlerThread lockThread;
 
     /**
      * Sets the TV volume to the "volume at power-on" setting (default 5), so a guest
@@ -82,6 +83,17 @@ public class AmadiWifiService extends Service {
                 .postDelayed(() -> AmadiUpdater.checkAsync(AmadiWifiService.this, true), 45 * 1000L);
         // CVTE (Onwa) TVs: make sure the TV powers on when mains power returns.
         AmadiCvtePower.applyAsync(this);
+        // Checkout lock: every 2 seconds, close a streaming app if the lock is on.
+        lockThread = new android.os.HandlerThread("amadi-lock");
+        lockThread.start();
+        final android.os.Handler h = new android.os.Handler(lockThread.getLooper());
+        h.post(() -> AmadiCheckoutLock.allowUsageAccess(AmadiWifiService.this));
+        h.postDelayed(new Runnable() {
+            @Override public void run() {
+                try { AmadiCheckoutLock.tick(AmadiWifiService.this); } catch (Throwable ignored) {}
+                h.postDelayed(this, 2000);
+            }
+        }, 2000);
     }
 
     @Override
@@ -93,6 +105,7 @@ public class AmadiWifiService extends Service {
     public void onDestroy() {
         if (screenOn != null) try { unregisterReceiver(screenOn); } catch (Throwable ignored) {}
         if (lock != null && lock.isHeld()) lock.release();
+        if (lockThread != null) lockThread.quit();
         super.onDestroy();
     }
 
