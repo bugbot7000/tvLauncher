@@ -393,6 +393,12 @@ class _AmadiSettingsPageState extends State<AmadiSettingsPage> with WidgetsBindi
           _section('This TV'),
           _row('Volume at power-on', s.startVolume.isEmpty ? 'Off' : s.startVolume,
               () => _editText('Volume when the TV is turned on (empty = off)', s.startVolume, s.setStartVolume)),
+          _row('Quiet hours volume limit', s.quietVolume.isEmpty ? 'Off' : s.quietVolume,
+              () => _editText('Highest volume during quiet hours (empty = off)', s.quietVolume, s.setQuietVolume)),
+          _row('Quiet hours start (24h)', s.quietStart,
+              () => _editText('Quiet hours start (HH:MM, 24h)', s.quietStart, s.setQuietStart)),
+          _row('Quiet hours end (24h)', s.quietEnd,
+              () => _editText('Quiet hours end (HH:MM, 24h)', s.quietEnd, s.setQuietEnd)),
           _row(
               'Turn off when idle',
               s.autoOffMinutes.isEmpty

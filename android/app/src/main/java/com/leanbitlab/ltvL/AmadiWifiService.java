@@ -20,6 +20,7 @@ public class AmadiWifiService extends Service {
     private WifiManager.WifiLock lock;
     private android.content.BroadcastReceiver screenOn;
     private android.os.HandlerThread lockThread;
+    private android.content.BroadcastReceiver volumeChanged;
 
     /**
      * Sets the TV volume to the "volume at power-on" setting (default 5), so a guest
@@ -88,9 +89,17 @@ public class AmadiWifiService extends Service {
         lockThread.start();
         final android.os.Handler h = new android.os.Handler(lockThread.getLooper());
         h.post(() -> AmadiCheckoutLock.allowUsageAccess(AmadiWifiService.this));
+        // Quiet hours: react straight away when the volume is changed.
+        volumeChanged = new android.content.BroadcastReceiver() {
+            @Override public void onReceive(Context c, Intent i) {
+                h.post(() -> AmadiQuietHours.check(AmadiWifiService.this));
+            }
+        };
+        registerReceiver(volumeChanged, new android.content.IntentFilter("android.media.VOLUME_CHANGED_ACTION"));
         h.postDelayed(new Runnable() {
             @Override public void run() {
                 try { AmadiCheckoutLock.tick(AmadiWifiService.this); } catch (Throwable ignored) {}
+                AmadiQuietHours.check(AmadiWifiService.this);
                 h.postDelayed(this, 2000);
             }
         }, 2000);
@@ -105,6 +114,7 @@ public class AmadiWifiService extends Service {
     public void onDestroy() {
         if (screenOn != null) try { unregisterReceiver(screenOn); } catch (Throwable ignored) {}
         if (lock != null && lock.isHeld()) lock.release();
+        if (volumeChanged != null) try { unregisterReceiver(volumeChanged); } catch (Throwable ignored) {}
         if (lockThread != null) lockThread.quit();
         super.onDestroy();
     }
