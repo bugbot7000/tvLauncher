@@ -961,8 +961,6 @@ const kStreamingApps = {
   'in.startv.hotstar',
 };
 
-String _timeText(DateTime t) => DateFormat('h:mm a').format(t);
-
 /// One line under the clock area / on the welcome while the checkout lock is on.
 class _CheckoutBanner extends StatelessWidget {
   final DateTime until;
@@ -976,7 +974,7 @@ class _CheckoutBanner extends StatelessWidget {
         const Icon(Icons.logout, color: Colors.white, size: 22, shadows: _kShadow),
         const SizedBox(width: 10),
         Flexible(
-          child: Text('Checkout time: streaming apps are paused until ${_timeText(until)}',
+          child: Text('Checkout time: streaming apps are paused while this room is prepared for the next guest',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w500, shadows: _kShadow)),
@@ -1030,7 +1028,7 @@ class _CheckoutScreen extends StatelessWidget {
                     style: TextStyle(color: _kText, fontSize: 44, fontWeight: FontWeight.w600)),
                 const SizedBox(height: 22),
                 Text(
-                  'Streaming apps are paused until ${_timeText(until)} while this room is prepared for the next guest.',
+                  'Streaming apps are paused while this room is prepared for the next guest.',
                   textAlign: TextAlign.center,
                   style: const TextStyle(color: _kMint, fontSize: 28, height: 1.45),
                 ),
