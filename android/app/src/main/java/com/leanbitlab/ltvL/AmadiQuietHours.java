@@ -57,6 +57,36 @@ public class AmadiQuietHours {
         return start < end ? (now >= start && now < end) : (now >= start || now < end);
     }
 
+    /** The quiet-hours volume limit right now (capped to the TV's maximum), or -1 if none. */
+    static int limitNow(Context c, AudioManager am) {
+        try {
+            String lim = pref(c, "amadi_quiet_volume", "20");
+            if (lim == null || lim.trim().isEmpty()) return -1;
+            int start = minutes(pref(c, "amadi_quiet_start", "22:00"));
+            int end = minutes(pref(c, "amadi_quiet_end", "06:00"));
+            if (start < 0 || end < 0 || !inQuietHours(start, end)) return -1;
+            if (System.currentTimeMillis() < 1767225600000L) return -1;
+            int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+            return Math.max(0, Math.min(Integer.parseInt(lim.trim()), max));
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    /** Shows the short quiet-hours message (at most once every 10 seconds). */
+    static void notifyLimited(final Context c) {
+        long now = System.currentTimeMillis();
+        if (now - lastToast < 10000) return;
+        lastToast = now;
+        final String msg = "Quiet hours: volume is limited until " + label(minutes(pref(c, "amadi_quiet_end", "06:00"))) + ".";
+        new Handler(Looper.getMainLooper()).post(() -> {
+            try {
+                Toast.makeText(c.getApplicationContext(), msg, Toast.LENGTH_LONG).show();
+            } catch (Throwable ignored) {
+            }
+        });
+    }
+
     /** Brings the volume down to the limit if it is above it during quiet hours. */
     static void check(final Context c) {
         try {

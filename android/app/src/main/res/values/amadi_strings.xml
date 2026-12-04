@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="amadi_key_service_description">Amadi TV: makes the remote\'s volume buttons work in every app, and keeps quiet-hours volume.</string>
+    <string name="amadi_key_service_label">Amadi remote volume</string>
+</resources>

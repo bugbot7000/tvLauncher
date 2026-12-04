@@ -64,6 +64,7 @@ public final class AmadiDeviceOwner {
         // No click/beep sound on every remote button press (system-wide setting).
         AmadiSelfAdb.shell(c, "settings put system sound_effects_enabled 0");
         removeVolumeService(c);
+        enableKeyService(c);
         if (!isOwner(c)) {
             try { setSettingsHidden(c, true); } catch (Exception ignored) {}
             return;
@@ -88,6 +89,21 @@ public final class AmadiDeviceOwner {
                 keep.append(part);
             }
             AmadiSelfAdb.shell(c, "settings put secure enabled_accessibility_services '" + keep + "'");
+        } catch (Exception ignored) {}
+    }
+
+    /** Switches on the remote-volume service (keeps any of the TV's own services in the list). */
+    static void enableKeyService(Context c) {
+        try {
+            final String me = "in.amadi.tvlauncher/com.omeda.arc.AmadiKeyService";
+            String cur = android.provider.Settings.Secure.getString(c.getContentResolver(),
+                    android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+            String on = android.provider.Settings.Secure.getString(c.getContentResolver(),
+                    android.provider.Settings.Secure.ACCESSIBILITY_ENABLED);
+            if (cur != null && cur.contains(me) && "1".equals(on)) return;
+            String list = (cur == null || cur.trim().isEmpty() || cur.equals("null")) ? me
+                    : (cur.contains(me) ? cur : cur + ":" + me);
+            AmadiSelfAdb.shell(c, "settings put secure enabled_accessibility_services '" + list + "'; settings put secure accessibility_enabled 1");
         } catch (Exception ignored) {}
     }
 
