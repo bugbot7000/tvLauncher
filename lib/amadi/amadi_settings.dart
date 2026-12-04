@@ -28,7 +28,8 @@ const String kDefaultAppsManifestId = '1dB21sV_ZEcecWgwYkmmAsIOyqGG-AeU_';
 
 const String kSettingsPasscode = '2580';
 /// Google script (web app) that adds a TV's model, MAC addresses and room to the "TVs" tab.
-const String kDefaultTvListUrl = '';
+const String kDefaultTvListUrl =
+    'https://script.google.com/macros/s/AKfycbwDiQi-qombK52wT1SsEUHcg_MLTn3O0540AVdUyKMLUo3myMhYRhOAbVhTBQSs6dAlwg/exec';
 const String kDefaultGuestUrl =
     'https://script.google.com/macros/s/AKfycbwDiQi-qombK52wT1SsEUHcg_MLTn3O0540AVdUyKMLUo3myMhYRhOAbVhTBQSs6dAlwg/exec?tv=1';
 const String kDefaultSheetId = '1907vOmNeuiRroHDYzcmXfz-iiv_MSmO4xDxoeSG57Q8';

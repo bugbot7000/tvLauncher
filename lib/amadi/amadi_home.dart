@@ -186,12 +186,6 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
       if (mounted && n.minute != _now.minute) setState(() => _now = n);
       _checkDinner(n);
     });
-    // The colon blinks: two changes a second, repainting only the colon.
-    _colonTimer = Timer.periodic(const Duration(milliseconds: 500), (_) {
-      if (!_welcome && WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
-        _colonOn.value = !_colonOn.value;
-      }
-    });
     AmadiBridge.onScreenOn(() {
       _showWelcome();
     });
@@ -348,13 +342,31 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     });
   }
 
-  /// Any remote button counts as someone using the TV.
+  /// The button that dismissed the welcome, ignored until released (so OK doesn't also
+  /// open the app under focus), and a short pause after it.
+  LogicalKeyboardKey? _heldKey;
+  DateTime _armedAfter = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// Every remote button comes here first, before any tile sees it.
   bool _onAnyKey(KeyEvent event) {
     _lastInput = DateTime.now();
     if (_offWarning) {
       _cancelOffWarning();
       return true; // this press only keeps the TV on
     }
+    if (_welcome && mounted && ModalRoute.of(context)?.isCurrent != false) {
+      if (event is KeyDownEvent) {
+        _heldKey = event.logicalKey;
+        _armedAfter = DateTime.now().add(const Duration(milliseconds: 700));
+        _dismissWelcome();
+      }
+      return true; // the welcome takes every key; nothing reaches the dock
+    }
+    if (_heldKey != null && event.logicalKey == _heldKey) {
+      if (event is KeyUpEvent) _heldKey = null;
+      return true;
+    }
+    if (event is! KeyUpEvent && DateTime.now().isBefore(_armedAfter)) return true;
     return false;
   }
 
@@ -486,7 +498,8 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     final online = context.watch<NetworkService>().hasInternetAccess;
     final weather = context.watch<WeatherService>();
     final h = _now.hour;
-    final part = h < 12 ? 'morning' : (h < 17 ? 'afternoon' : 'evening');
+    // Morning 5 AM to noon, afternoon to 5 PM, evening the rest (also after midnight).
+    final part = h >= 5 && h < 12 ? 'morning' : (h >= 12 && h < 17 ? 'afternoon' : 'evening');
     final name = guest?.name.trim() ?? '';
     return PopScope(
       canPop: false,
@@ -539,7 +552,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
                               reveal: _reveal,
                               pulse: _pulse,
                               welcome: _welcome,
-                              dear: name.isEmpty ? 'Welcome,' : 'Dear $name,',
+                              dear: name.isEmpty ? '' : 'Dear $name,',
                               greeting: 'Good $part${name.isEmpty ? '' : ', '}',
                               name: name,
                             ),
@@ -652,12 +665,12 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
       _reveal,
       () => Matrix4.translationValues(-500 * (1 - _seg(_secs, .85, .9, _cSlide)), 0, 0),
       Row(mainAxisSize: MainAxisSize.min, children: [
-        Text('ROOM $room', style: const TextStyle(fontSize: 24, letterSpacing: 3, color: _kGold)),
-        const SizedBox(width: 18),
+        Text('ROOM $room', style: const TextStyle(fontSize: 34, letterSpacing: 4, fontWeight: FontWeight.w500, color: _kGold)),
+        const SizedBox(width: 22),
         _moving(
           _reveal,
           () => Matrix4.diagonal3Values(_seg(_secs, 1.25, .9, _cBg), 1, 1),
-          const SizedBox(width: 140, height: 2, child: ColoredBox(color: _kGold)),
+          const SizedBox(width: 170, height: 3, child: ColoredBox(color: _kGold)),
           alignment: Alignment.centerLeft,
         ),
       ]),
@@ -816,14 +829,14 @@ class _BackgroundPainter extends CustomPainter {
     // Shading: left side and bottom, fading in with the home screen.
     final a = _seg(secs, 0, 1.2, Curves.ease);
     if (a > 0) {
-      final r = Offset.zero & size;
+      // Each gradient is drawn only where it isn't fully clear (less for the TV to fill).
       canvas.drawRect(
-          r,
+          Rect.fromLTWH(0, 0, size.width * .55, size.height),
           Paint()
             ..shader = ui.Gradient.linear(Offset.zero, Offset(size.width * .55, 0),
                 [Color.fromRGBO(20, 10, 4, .6 * a), const Color.fromRGBO(20, 10, 4, 0)]));
       canvas.drawRect(
-          r,
+          Rect.fromLTWH(0, size.height * .45, size.width, size.height * .55),
           Paint()
             ..shader = ui.Gradient.linear(Offset(0, size.height * .45), Offset(0, size.height),
                 [const Color.fromRGBO(0, 0, 0, 0), Color.fromRGBO(0, 0, 0, .85 * a)]));
@@ -899,9 +912,9 @@ class _GreetingPainter extends CustomPainter {
     _lineH = _fs * 1.3;
     _dearGlyphs = _glyphs([(dear, false)], _fs);
     _greetGlyphs = _glyphs(greetRuns, _fs);
-    _w1 = _width([(dear, false)], _fs);
+    _w1 = dear.isEmpty ? 0 : _width([(dear, false)], _fs);
     // The welcome line is scaled up less for long names, so it stays on screen.
-    _s1 = math.min(1.3, 1720 / _w1);
+    _s1 = dear.isEmpty ? 1 : math.min(1.3, 1720 / _w1);
     _line2 = TextPainter(
         text: TextSpan(text: 'Welcome to $_kResortName', style: _style(34).copyWith(color: const Color(0xF2FFFFFF))),
         textDirection: ui.TextDirection.ltr)
@@ -913,14 +926,16 @@ class _GreetingPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final s = reveal.value * _kRevealSecs;
     // Line 1: from big and centred to its place on the left.
-    final p1 = _seg(s, 0, 1.6, _cLine);
+    // No guest: there is no "Dear ..." line; the greeting simply rises in at its place.
+    final hasDear = dear.isNotEmpty;
+    final p1 = hasDear ? _seg(s, 0, 1.6, _cLine) : 1.0;
     final tx1 = ((_kW - _w1 * _s1) / 2 - _x) * (1 - p1);
     final ty1 = -110 * (1 - p1);
     final sc1 = _s1 + (1 - _s1) * p1;
     canvas.save();
     canvas.translate(_x + tx1, _y1 + ty1);
     canvas.scale(sc1);
-    if (welcome && pulse.value > 0) {
+    if (hasDear && welcome && pulse.value > 0) {
       // Gentle breathing on the welcome.
       final b = 1 + .02 * Curves.easeInOut.transform(pulse.value);
       final ox = _w1 * .3, oy = _lineH / 2;
@@ -944,10 +959,20 @@ class _GreetingPainter extends CustomPainter {
     }
     canvas.restore();
     // Line 2: "Welcome to Amadi Beach Front Resort", from big and centred to the left.
+    // With no guest it is the only line on the welcome: larger and in the middle of the screen.
     final p2 = _seg(s, .06, 1.6, _cLine);
-    const s2 = 1.6;
+    final s2 = hasDear ? 1.6 : math.min(2.4, 1720 / _w3);
+    final ty2 = hasDear ? -66.0 : (_kH - _line2.height * s2) / 2 - _y2;
     canvas.save();
-    canvas.translate(_x + ((_kW - _w3 * s2) / 2 - _x) * (1 - p2), _y2 - 66 * (1 - p2));
+    canvas.translate(_x + ((_kW - _w3 * s2) / 2 - _x) * (1 - p2), _y2 + ty2 * (1 - p2));
+    if (!hasDear && welcome && pulse.value > 0) {
+      // Gentle breathing on the welcome, around the line's centre.
+      final b = 1 + .015 * Curves.easeInOut.transform(pulse.value);
+      final ox = _w3 * s2 / 2, oy = _line2.height * s2 / 2;
+      canvas.translate(ox, oy);
+      canvas.scale(b);
+      canvas.translate(-ox, -oy);
+    }
     canvas.scale(s2 + (1 - s2) * p2);
     _line2.paint(canvas, Offset.zero);
     canvas.restore();
@@ -1661,21 +1686,21 @@ class _TickerState extends State<_Ticker> with SingleTickerProviderStateMixin {
   @override
   Widget build(BuildContext context) {
     final msgs = context.watch<TickerService>().messages;
-    if (msgs.isEmpty) return const SizedBox(height: 40);
+    if (msgs.isEmpty) return const SizedBox(height: 50);
     final msg = msgs[_index % msgs.length];
     return SizedBox(
-      height: 40,
+      height: 50,
       child: FadeTransition(
         opacity: _fade,
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Icon(_iconFor(msg), color: _kGold, size: 28),
-          const SizedBox(width: 14),
+          Icon(_iconFor(msg), color: _kGold, size: 38),
+          const SizedBox(width: 16),
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 1500),
             child: Text(msg,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 26, color: Color(0xE6FFFFFF))),
+                style: const TextStyle(fontSize: 36, color: Colors.white)),
           ),
         ]),
       ),

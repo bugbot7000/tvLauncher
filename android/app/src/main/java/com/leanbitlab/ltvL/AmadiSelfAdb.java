@@ -26,13 +26,39 @@ public final class AmadiSelfAdb {
     public static String lastError() { return lastError; }
     public static boolean lastOk() { return lastOk; }
 
+    /**
+     * The launcher's ADB key. If the saved key can't be read (damaged file), a new one is
+     * made; the TV then asks "Allow debugging?" once more. A new key is written to temporary
+     * files and renamed into place, under a file lock, so two processes can never write
+     * the key files at the same time (a half-written key can't be read later).
+     */
     private static AdbKeyPair keys(Context c) throws Exception {
         File dir = new File(c.getFilesDir(), "adbkey");
         if (!dir.exists()) dir.mkdirs();
         File priv = new File(dir, "adbkey");
         File pub = new File(dir, "adbkey.pub");
-        if (!priv.exists() || !pub.exists()) {
-            AdbKeyPair.Companion.generate(priv, pub);
+        if (priv.exists() && pub.exists()) {
+            try {
+                return AdbKeyPair.Companion.read(priv, pub);
+            } catch (Exception e) {
+                Log.w(TAG, "saved key unreadable, making a new one", e);
+            }
+        }
+        try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(new File(dir, "lock"), "rw");
+             java.nio.channels.FileLock ignored = raf.getChannel().lock()) {
+            // Another process may have made a good key while we waited.
+            if (priv.exists() && pub.exists()) {
+                try {
+                    return AdbKeyPair.Companion.read(priv, pub);
+                } catch (Exception ignoredToo) {
+                }
+            }
+            File tPriv = new File(dir, "adbkey.tmp");
+            File tPub = new File(dir, "adbkey.pub.tmp");
+            tPriv.delete();
+            tPub.delete();
+            AdbKeyPair.Companion.generate(tPriv, tPub);
+            if (!tPub.renameTo(pub) || !tPriv.renameTo(priv)) throw new java.io.IOException("could not save the ADB key");
         }
         return AdbKeyPair.Companion.read(priv, pub);
     }
