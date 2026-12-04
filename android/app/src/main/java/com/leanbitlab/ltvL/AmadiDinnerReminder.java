@@ -36,19 +36,7 @@ public class AmadiDinnerReminder {
             int day = n.get(Calendar.YEAR) * 1000 + n.get(Calendar.DAY_OF_YEAR);
             if (now != at || shownDay == day) return;
             shownDay = day;
-            // The home screen shows its own card.
-            if (p.getBoolean("flutter.amadi_home_visible", false)) return;
-            String dial = p.getString("flutter.amadi_restaurant", "Dial 77");
-            final String msg = "Kitchen closes in 15 minutes. Last orders " + AmadiQuietHours.label((at + 15) % 1440)
-                    + (dial == null || dial.trim().isEmpty() ? "." : ". " + dial.trim() + " for dinner.");
-            new Handler(Looper.getMainLooper()).post(() -> {
-                try {
-                    // Two long messages in a row: about 7 seconds on screen.
-                    Toast.makeText(c.getApplicationContext(), msg, Toast.LENGTH_LONG).show();
-                    Toast.makeText(c.getApplicationContext(), msg, Toast.LENGTH_LONG).show();
-                } catch (Throwable ignored) {
-                }
-            });
+            AmadiCards.show(c, "dinner");
         } catch (Throwable ignored) {
         }
     }

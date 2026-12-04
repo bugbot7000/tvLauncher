@@ -1,6 +1,6 @@
 /*
  * Amadi additions to Arc Launcher (GPL-3.0-or-later).
- * Quiet hours: between the quiet start and end times (default 22:00 to 06:00) the TV
+ * Quiet hours: between the quiet start and end times (default 22:00 to 07:00) the TV
  * volume can't go above the quiet volume limit. If it does (remote, app, lag), it is
  * brought back down to the limit and a short, friendly message is shown.
  * Checked when the volume changes and every 2 seconds by the Wi-Fi service.
@@ -63,7 +63,7 @@ public class AmadiQuietHours {
             String lim = pref(c, "amadi_quiet_volume", "20");
             if (lim == null || lim.trim().isEmpty()) return -1;
             int start = minutes(pref(c, "amadi_quiet_start", "22:00"));
-            int end = minutes(pref(c, "amadi_quiet_end", "06:00"));
+            int end = minutes(pref(c, "amadi_quiet_end", "07:00"));
             if (start < 0 || end < 0 || !inQuietHours(start, end)) return -1;
             if (System.currentTimeMillis() < 1767225600000L) return -1;
             int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
@@ -78,13 +78,7 @@ public class AmadiQuietHours {
         long now = System.currentTimeMillis();
         if (now - lastToast < 10000) return;
         lastToast = now;
-        final String msg = "Quiet hours: volume is limited until " + label(minutes(pref(c, "amadi_quiet_end", "06:00"))) + ".";
-        new Handler(Looper.getMainLooper()).post(() -> {
-            try {
-                Toast.makeText(c.getApplicationContext(), msg, Toast.LENGTH_LONG).show();
-            } catch (Throwable ignored) {
-            }
-        });
+        AmadiCards.show(c, "quiet");
     }
 
     /** Brings the volume down to the limit if it is above it during quiet hours. */
@@ -94,7 +88,7 @@ public class AmadiQuietHours {
             if (lim == null || lim.trim().isEmpty()) return; // off
             int limit = Integer.parseInt(lim.trim());
             int start = minutes(pref(c, "amadi_quiet_start", "22:00"));
-            int end = minutes(pref(c, "amadi_quiet_end", "06:00"));
+            int end = minutes(pref(c, "amadi_quiet_end", "07:00"));
             if (start < 0 || end < 0 || !inQuietHours(start, end)) return;
             if (System.currentTimeMillis() < 1767225600000L) return; // TV clock not set yet
             AudioManager am = (AudioManager) c.getSystemService(Context.AUDIO_SERVICE);
@@ -106,13 +100,7 @@ public class AmadiQuietHours {
             long now = System.currentTimeMillis();
             if (now - lastToast < 10000) return;
             lastToast = now;
-            final String msg = "Quiet hours: volume is limited until " + label(end) + ".";
-            new Handler(Looper.getMainLooper()).post(() -> {
-                try {
-                    Toast.makeText(c.getApplicationContext(), msg, Toast.LENGTH_LONG).show();
-                } catch (Throwable ignored) {
-                }
-            });
+            AmadiCards.show(c, "quiet");
         } catch (Throwable ignored) {
         }
     }

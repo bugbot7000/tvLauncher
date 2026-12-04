@@ -184,7 +184,6 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     _clock = Timer.periodic(const Duration(seconds: 5), (_) {
       final n = DateTime.now();
       if (mounted && n.minute != _now.minute) setState(() => _now = n);
-      _checkDinner(n);
     });
     AmadiBridge.onScreenOn(() {
       _showWelcome();
@@ -577,7 +576,6 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
                           ),
                         ),
                       ),
-                      Positioned(right: 96, top: 126, child: _toastCard(settings)),
                       if (_warm) const Positioned(left: 0, top: 0, child: _WarmUp()),
                     ]),
                   ),

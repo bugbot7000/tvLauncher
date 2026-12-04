@@ -65,7 +65,7 @@ class AmadiSettings extends ChangeNotifier {
   Future<void> setQuietVolume(String v) => _set('quiet_volume', v.trim());
   String get quietStart => _s('quiet_start', '22:00');
   Future<void> setQuietStart(String v) => _set('quiet_start', v.trim());
-  String get quietEnd => _s('quiet_end', '06:00');
+  String get quietEnd => _s('quiet_end', '07:00');
   Future<void> setQuietEnd(String v) => _set('quiet_end', v.trim());
 
   /// Daily restaurant reminder ("kitchen closes in 15 minutes"), 24h. Empty = off.

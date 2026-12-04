@@ -16,12 +16,39 @@ import android.view.KeyEvent;
 import android.view.accessibility.AccessibilityEvent;
 
 public class AmadiKeyService extends AccessibilityService {
+    static volatile AmadiKeyService instance;
     private AmadiVolumeBar bar;
+    private AmadiCardView dinnerCard, quietCard;
 
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
         bar = AmadiVolumeBar.attach(this);
+        // Restaurant: top right. Quiet hours: just left of the volume bar, in the middle.
+        dinnerCard = AmadiCardView.attach(this, android.view.Gravity.TOP | android.view.Gravity.END, 96, 96);
+        quietCard = AmadiCardView.attach(this, android.view.Gravity.CENTER_VERTICAL | android.view.Gravity.END, 128, 0);
+        instance = this;
+    }
+
+    @Override
+    public void onDestroy() {
+        instance = null;
+        super.onDestroy();
+    }
+
+    /** Shows a message card; false if it can't be drawn. */
+    boolean showCard(String kind) {
+        String[] t = AmadiCards.text(this, kind);
+        if ("dinner".equals(kind)) {
+            if (dinnerCard == null) return false;
+            dinnerCard.show(t[0], t[1], AmadiCardView.ICON_FORK, 10000);
+            return true;
+        }
+        if (quietCard == null) return false;
+        quietCard.show(t[0], t[1], AmadiCardView.ICON_MOON, 4000);
+        AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        if (am != null) showBar(am, AmadiQuietHours.limitNow(this, am));
+        return true;
     }
 
     /** Our own volume bar if it could be added; otherwise Android's. */

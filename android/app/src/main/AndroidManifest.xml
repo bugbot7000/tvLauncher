@@ -148,6 +148,10 @@
             android:process=":wifi"
             android:exported="false" />
 
+        <receiver
+            android:name=".AmadiCards"
+            android:exported="false" />
+
         <service
             android:name=".AmadiKeyService"
             android:label="@string/amadi_key_service_label"
