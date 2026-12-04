@@ -960,7 +960,7 @@ class _GreetingPainter extends CustomPainter {
     // Line 2: "Welcome to Amadi Beach Front Resort", from big and centred to the left.
     // With no guest it is the only line on the welcome: larger and in the middle of the screen.
     final p2 = _seg(s, .06, 1.6, _cLine);
-    final s2 = hasDear ? 1.6 : math.min(2.4, 1720 / _w3);
+    final s2 = hasDear ? 1.9 : math.min(2.8, 1720 / _w3);
     final ty2 = hasDear ? -66.0 : (_kH - _line2.height * s2) / 2 - _y2;
     canvas.save();
     canvas.translate(_x + ((_kW - _w3 * s2) / 2 - _x) * (1 - p2), _y2 + ty2 * (1 - p2));
