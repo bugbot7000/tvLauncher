@@ -375,6 +375,9 @@ class _AmadiSettingsPageState extends State<AmadiSettingsPage> with WidgetsBindi
               () => _editText('Quiet hours start (HH:MM, 24h)', s.quietStart, s.setQuietStart)),
           _row('Quiet hours end (24h)', s.quietEnd,
               () => _editText('Quiet hours end (HH:MM, 24h)', s.quietEnd, s.setQuietEnd)),
+          _row('Restaurant reminder (24h)', s.dinnerTime.isEmpty ? 'Off' : s.dinnerTime,
+              () => _editText('"Kitchen closes in 15 minutes" message time (HH:MM, 24h; empty = off)', s.dinnerTime,
+                  s.setDinnerTime)),
           _row(
               'Turn off when idle',
               s.autoOffMinutes.isEmpty

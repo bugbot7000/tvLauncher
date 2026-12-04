@@ -65,6 +65,14 @@ class AmadiSettings extends ChangeNotifier {
   String get quietEnd => _s('quiet_end', '06:00');
   Future<void> setQuietEnd(String v) => _set('quiet_end', v.trim());
 
+  /// Daily restaurant reminder ("kitchen closes in 15 minutes"), 24h. Empty = off.
+  String get dinnerTime => _s('dinner_time', '22:15');
+  Future<void> setDinnerTime(String v) => _set('dinner_time', v.trim());
+
+  /// Whether the home screen is in front (read by the Android side, so it doesn't
+  /// show its own message on top of the home screen's card).
+  Future<void> setHomeVisible(bool v) => _prefs.setBool('amadi_home_visible', v);
+
   /// Minutes the home screen may sit untouched before the TV goes to standby. Empty = off.
   String get autoOffMinutes => _s('auto_off_minutes', '60');
   Future<void> setAutoOffMinutes(String v) => _set('auto_off_minutes', v.trim());

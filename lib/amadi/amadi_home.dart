@@ -1,6 +1,18 @@
 /*
  * Amadi additions to Arc Launcher (GPL-3.0-or-later).
- * Power-on welcome over the blurred sunset video, then the home screen.
+ * Power-on welcome, then the home screen ("C3" design: big clock, greeting by time of
+ * day, centred dock with reflections).
+ *
+ * Built for slow TVs:
+ *  - The screen is laid out once on a fixed 1920x1080 stage, scaled to fit the panel.
+ *  - Animations move or scale finished pictures (cheap); almost nothing fades.
+ *  - Each moving part sits between two repaint boundaries, so a frame only re-places
+ *    cached pictures; static parts are never rebuilt or repainted while things move.
+ *  - Background photo, its blurred copy and the dark shading are drawn by one painter
+ *    with plain alpha (no extra layers). The blurred copy is decoded small.
+ *  - Tile reflections are baked into small pictures once.
+ *  - When the intro has finished nothing moves (apart from the clock colon twice a
+ *    second and the photo change every minute), so the TV does almost no work.
  */
 import 'dart:async';
 import 'dart:math' as math;
@@ -38,12 +50,69 @@ String _blurOf(String p) => p.replaceFirst('.jpg', '_blur.jpg');
 const _kTeal = Color(0xFF04342C);
 const _kMint = Color(0xFF9FE1CB);
 const _kText = Color(0xFFF1EFE8);
+const _kGold = Color(0xFFF3D9A4);
 const _kResortName = 'Amadi Beach Front Resort';
-const _kShadow = [
-  Shadow(color: Color(0xB3000000), blurRadius: 12, offset: Offset(0, 2)),
-  Shadow(color: Color(0x80000000), blurRadius: 3, offset: Offset(0, 1)),
-];
 const _kSerif = 'Playfair Display';
+
+/// Stage size: everything is laid out in these units and scaled to the screen.
+const double _kW = 1920, _kH = 1080;
+
+/// Length of the welcome-to-home animation (the last part lands at 2.7 s).
+const double _kRevealSecs = 2.7;
+
+/// Own artwork for the dock (on a #212121 background); other apps use their banner.
+const Map<String, String> _kDockArt = {
+  'youtube': 'assets/dock/youtube.png',
+  'prime': 'assets/dock/prime.png',
+  'hotstar': 'assets/dock/jiohotstar.png',
+  'appletv': 'assets/dock/appletv.png',
+};
+
+// Easing curves of the design (CSS cubic-bezier values).
+const _cBg = Cubic(.16, 1, .3, 1);
+const _cLine = Cubic(.45, 0, .15, 1);
+const _cOut = Cubic(.55, 0, .8, .2);
+const _cIn = Cubic(.2, .9, .25, 1);
+const _cDrop = Cubic(.34, 1.55, .5, 1);
+const _cPop = Cubic(.34, 1.8, .5, 1);
+const _cSlide = Cubic(.2, 1.1, .3, 1);
+const _cTip = Cubic(.2, 1.15, .3, 1);
+const _cTile = Cubic(.34, 1.5, .5, 1);
+const _cHint = Cubic(.5, 0, .75, 0);
+const _cToastIn = Cubic(.2, 1.2, .3, 1);
+const _cToastOut = Cubic(.5, 0, .75, 0);
+
+/// Progress (0..1, eased) of a part that starts [delay] s after the welcome is
+/// dismissed and lasts [dur] s. [s] = seconds since dismissal.
+double _seg(double s, double delay, double dur, Curve c) {
+  final t = ((s - delay) / dur).clamp(0.0, 1.0);
+  if (t <= 0) return 0;
+  if (t >= 1) return 1;
+  return c.transform(t);
+}
+
+Future<ui.Image> _decodeAsset(String path, {int? width}) async {
+  final data = await rootBundle.load(path);
+  final codec = await ui.instantiateImageCodec(data.buffer.asUint8List(), targetWidth: width);
+  final frame = await codec.getNextFrame();
+  codec.dispose();
+  return frame.image;
+}
+
+Future<ui.Image> _decodeBytes(Uint8List bytes, {int? width}) async {
+  final codec = await ui.instantiateImageCodec(bytes, targetWidth: width);
+  final frame = await codec.getNextFrame();
+  codec.dispose();
+  return frame.image;
+}
+
+/// The part of an image that covers [dst] (like CSS object-fit: cover).
+Rect _coverSrc(ui.Image img, Size dst) {
+  final iw = img.width.toDouble(), ih = img.height.toDouble();
+  final s = math.max(dst.width / iw, dst.height / ih);
+  final w = dst.width / s, h = dst.height / s;
+  return Rect.fromLTWH((iw - w) / 2, (ih - h) / 2, w, h);
+}
 
 class AmadiHome extends StatefulWidget {
   const AmadiHome({super.key});
@@ -53,26 +122,36 @@ class AmadiHome extends StatefulWidget {
 }
 
 class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, WidgetsBindingObserver {
-  late final AnimationController _reveal; // 0 = welcome, 1 = home
-  late final AnimationController _intro; // welcome text entrance
+  /// 0 = welcome, 1 = home screen fully in. Runs over [_kRevealSecs].
+  late final AnimationController _reveal;
+  /// Welcome breathing and the bobbing "Press any button" (stops after 2 minutes).
+  late final AnimationController _pulse;
+  late final AnimationController _wallFade;
+  /// Glow behind the selected tile: 3 pulses, then still.
+  late final AnimationController _glow;
+  /// Restaurant reminder card.
+  late final AnimationController _toast;
+  late final Animation<double> _toastIn;
+  Timer? _pulseStop;
+  Timer? _toastHide;
+  int _toastDay = 0;
+
+  // Background photos (decoded by us so we control size and memory).
   int _wallIndex = 0;
   int _prevWallIndex = 0;
-  late final AnimationController _wallFade;
-  late final AnimationController _pulse;
+  ui.Image? _sharp, _blur, _prevSharp, _prevBlur;
   Timer? _wallTimer;
-  /// Home screen photo drift (slow zoom and pan, "Ken Burns"): seconds since it started.
-  /// Updated ~20 times a second by a timer, only while the home screen is in front (not on
-  /// the welcome, not while an app is open).
-  final ValueNotifier<double> _drift = ValueNotifier<double>(0);
-  final Stopwatch _driftClock = Stopwatch();
-  Timer? _driftTimer;
+
   bool _welcome = true;
+  /// Briefly draws every kind of home screen part, invisibly, so the TV prepares its
+  /// drawing programs before the first animation (avoids a stutter on first play).
+  bool _warm = true;
   final FocusNode _rootFocus = FocusNode(debugLabel: 'amadi-root');
   final FocusNode _firstTileFocus = FocusNode(debugLabel: 'amadi-dock-0');
   Timer? _clock;
   DateTime _now = DateTime.now();
-  /// Clock digits count up from 00:00 to the time as the home screen appears.
-  late final AnimationController _countUp;
+  final ValueNotifier<bool> _colonOn = ValueNotifier<bool>(true);
+  Timer? _colonTimer;
   // Turn off when idle: time of the last remote button press on the home screen.
   DateTime _lastInput = DateTime.now();
   Timer? _idleCheck;
@@ -80,53 +159,53 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
   bool _offWarning = false;
   int _offCountdown = 60;
 
+  double get _secs => _reveal.value * _kRevealSecs;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _reveal = AnimationController(vsync: this, animationBehavior: AnimationBehavior.preserve, duration: const Duration(milliseconds: 1600));
-    _intro = AnimationController(vsync: this, animationBehavior: AnimationBehavior.preserve, duration: const Duration(milliseconds: 1100));
-    _pulse = AnimationController(vsync: this, animationBehavior: AnimationBehavior.preserve, duration: const Duration(milliseconds: 1400));
+    _reveal = AnimationController(
+        vsync: this, animationBehavior: AnimationBehavior.preserve, duration: Duration(milliseconds: (_kRevealSecs * 1000).round()));
+    _pulse = AnimationController(vsync: this, animationBehavior: AnimationBehavior.preserve, duration: const Duration(milliseconds: 1600));
     _wallFade = AnimationController(vsync: this, animationBehavior: AnimationBehavior.preserve, duration: const Duration(milliseconds: 2000), value: 1);
-    _countUp = AnimationController(vsync: this, animationBehavior: AnimationBehavior.preserve, duration: const Duration(milliseconds: 1500));
+    _glow = AnimationController(vsync: this, animationBehavior: AnimationBehavior.preserve, duration: const Duration(milliseconds: 7200));
+    _toast = AnimationController(
+        vsync: this,
+        animationBehavior: AnimationBehavior.preserve,
+        duration: const Duration(milliseconds: 700),
+        reverseDuration: const Duration(milliseconds: 450));
+    _toastIn = CurvedAnimation(parent: _toast, curve: _cToastIn, reverseCurve: _cToastOut);
     HardwareKeyboard.instance.addHandler(_onAnyKey);
     _idleCheck = Timer.periodic(const Duration(seconds: 20), (_) => _checkIdle());
-    _wallTimer = Timer.periodic(_kWallpaperInterval, (_) async {
-      if (!mounted) return;
-      // Don't decode wallpapers while an app is playing in front.
-      if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
-      final next = (_wallIndex + 1) % _kWallpapers.length;
-      await precacheImage(AssetImage(_kWallpapers[next]), context);
-      if (!mounted) return;
-      await precacheImage(AssetImage(_blurOf(_kWallpapers[next])), context);
-      if (!mounted) return;
-      setState(() {
-        _prevWallIndex = _wallIndex;
-        _wallIndex = next;
-      });
-      _wallFade.forward(from: 0);
-    });
+    _loadWall(0);
+    _wallTimer = Timer.periodic(_kWallpaperInterval, (_) => _nextWall());
     _clock = Timer.periodic(const Duration(seconds: 5), (_) {
       final n = DateTime.now();
       if (mounted && n.minute != _now.minute) setState(() => _now = n);
+      _checkDinner(n);
+    });
+    // The colon blinks: two changes a second, repainting only the colon.
+    _colonTimer = Timer.periodic(const Duration(milliseconds: 500), (_) {
+      if (!_welcome && WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        _colonOn.value = !_colonOn.value;
+      }
     });
     AmadiBridge.onScreenOn(() {
       _showWelcome();
     });
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final alreadyShown = await AmadiBridge.welcomeAlreadyShownThisBoot();
+      if (!mounted) return;
       if (alreadyShown) {
         setState(() => _welcome = false);
         _reveal.value = 1;
-        _intro.value = 1;
-        _countUp.value = 1;
         _firstTileFocus.requestFocus();
-        _startDrift();
       } else {
-        _intro.forward();
-        _pulse.repeat(reverse: true);
+        _startPulse();
       }
-      if (!mounted) return;
+      _endWarmSoon();
+      context.read<AmadiSettings>().setHomeVisible(true);
       final settings = context.read<AmadiSettings>();
       // After power-on, finish any app that a past setup could not install.
       var missing = false;
@@ -144,25 +223,93 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
               builder: (_) => AppInstallerPage(closeWhenDone: true, closeAlways: !fromScript)));
         }
       }
-      // Wi-Fi is left to Android (it auto-reconnects to saved networks). The launcher
-      // no longer forces a network on boot — that caused Amadi_Staff to flap. Use the
-      // "Connect to default network now" button in settings to switch on demand.
+      if (!mounted) return;
       final room = context.read<AmadiSettings>().roomNumber;
       if (room.isNotEmpty) AmadiBridge.setDeviceName('$room TV');
     });
   }
 
-  void _startDrift() {
-    // Moving background removed: the TVs can't handle it. Photos stay still.
-    _driftTimer?.cancel();
-    _driftTimer = null;
-    _drift.value = 0;
+  // ------------------------------------------------------------------ photos
+
+  Future<void> _loadWall(int i) async {
+    try {
+      final sharp = await _decodeAsset(_kWallpapers[i], width: 1920);
+      // Blurred copy: low resolution looks the same and saves memory and drawing time.
+      final blur = await _decodeAsset(_blurOf(_kWallpapers[i]), width: 480);
+      if (!mounted) {
+        sharp.dispose();
+        blur.dispose();
+        return;
+      }
+      setState(() {
+        _sharp?.dispose();
+        _blur?.dispose();
+        _sharp = sharp;
+        _blur = blur;
+        _wallIndex = i;
+      });
+    } catch (_) {}
   }
 
-  void _stopDrift() {
-    _driftTimer?.cancel();
-    _driftTimer = null;
-    _driftClock.stop();
+  Future<void> _nextWall() async {
+    if (!mounted) return;
+    // Don't decode photos while an app is playing in front.
+    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
+    if (_sharp == null) return;
+    final next = (_wallIndex + 1) % _kWallpapers.length;
+    try {
+      final sharp = await _decodeAsset(_kWallpapers[next], width: 1920);
+      final blur = await _decodeAsset(_blurOf(_kWallpapers[next]), width: 480);
+      if (!mounted) {
+        sharp.dispose();
+        blur.dispose();
+        return;
+      }
+      setState(() {
+        _prevSharp?.dispose();
+        _prevBlur?.dispose();
+        _prevSharp = _sharp;
+        _prevBlur = _blur;
+        _prevWallIndex = _wallIndex;
+        _sharp = sharp;
+        _blur = blur;
+        _wallIndex = next;
+      });
+      await _wallFade.forward(from: 0);
+      if (!mounted) return;
+      // The old photo is no longer drawn: give its memory back.
+      setState(() {
+        _prevSharp?.dispose();
+        _prevBlur?.dispose();
+        _prevSharp = null;
+        _prevBlur = null;
+      });
+    } catch (_) {}
+  }
+
+  void _dropPhotos() {
+    setState(() {
+      for (final im in [_sharp, _blur, _prevSharp, _prevBlur]) {
+        im?.dispose();
+      }
+      _sharp = _blur = _prevSharp = _prevBlur = null;
+    });
+  }
+
+  // ------------------------------------------------------------------ welcome / home
+
+  void _startPulse() {
+    _pulse.repeat(reverse: true);
+    _pulseStop?.cancel();
+    // Nobody pressed a button for 2 minutes: stop the gentle motion (saves the TV's work).
+    _pulseStop = Timer(const Duration(minutes: 2), () => _pulse.stop());
+  }
+
+  void _endWarmSoon() {
+    setState(() => _warm = true);
+    Future<void>.delayed(const Duration(milliseconds: 1500), () {
+      if (mounted) setState(() => _warm = false);
+    });
   }
 
   void _showWelcome() {
@@ -172,24 +319,26 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     Navigator.of(context).popUntil((r) => r.isFirst);
     setState(() => _welcome = true);
     _lastInput = DateTime.now();
-    _pulse.repeat(reverse: true);
     _reveal.value = 0;
-    _countUp.value = 0;
-    _intro.forward(from: 0);
+    _glow.value = 0;
+    _startPulse();
+    _endWarmSoon();
     _rootFocus.requestFocus();
-    _stopDrift();
   }
 
   void _dismissWelcome() {
     if (!_welcome) return;
     AmadiBridge.markWelcomeShown();
-    setState(() => _welcome = false);
+    setState(() {
+      _welcome = false;
+      _now = DateTime.now();
+      _warm = false;
+    });
     _pulse.stop();
-    _startDrift();
-    _reveal.forward();
-    // Start counting as the clock begins to glide in.
-    Future<void>.delayed(const Duration(milliseconds: 450), () {
-      if (mounted) _countUp.forward(from: 0);
+    _pulseStop?.cancel();
+    _reveal.forward(from: 0);
+    Future<void>.delayed(const Duration(milliseconds: 2000), () {
+      if (mounted && !_welcome) _glow.forward(from: 0);
     });
     Future<void>.delayed(const Duration(milliseconds: 400), () {
       if (mounted) _firstTileFocus.requestFocus();
@@ -245,17 +394,43 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     if (mounted && _offWarning) setState(() => _offWarning = false);
   }
 
+  /// Daily restaurant reminder on the home screen. (Over other apps, the Android side
+  /// shows a plain message instead.)
+  void _checkDinner(DateTime n) {
+    if (!mounted || _welcome) return;
+    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
+    if (n.year < 2026) return; // TV clock not set yet
+    final t = context.read<AmadiSettings>().dinnerTime.trim();
+    final p = t.split(':');
+    if (p.length != 2) return;
+    final h = int.tryParse(p[0]), m = int.tryParse(p[1]);
+    if (h == null || m == null || n.hour != h || n.minute != m) return;
+    final day = n.year * 1000 + n.month * 40 + n.day;
+    if (_toastDay == day) return;
+    _toastDay = day;
+    _toast.forward(from: 0);
+    _toastHide?.cancel();
+    _toastHide = Timer(const Duration(seconds: 10), () {
+      if (mounted) _toast.reverse();
+    });
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // While an app (YouTube etc.) is in front, give its memory back: this TV has ~440 MB RAM.
+    final settings = context.read<AmadiSettings>();
+    // While an app (YouTube etc.) is in front, give its memory back: these TVs have little RAM.
     if (state == AppLifecycleState.paused) {
       _cancelOffWarning();
+      settings.setHomeVisible(false);
       PaintingBinding.instance.imageCache.clear();
       PaintingBinding.instance.imageCache.clearLiveImages();
+      _dropPhotos();
     }
     // Back on the home screen (e.g. after closing an app): re-check the guest name.
     if (state == AppLifecycleState.resumed && mounted) {
+      settings.setHomeVisible(true);
       _lastInput = DateTime.now();
+      if (_sharp == null) _loadWall(_wallIndex);
       context.read<GuestService>().refresh();
       context.read<TickerService>().refresh();
     }
@@ -267,18 +442,38 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     HardwareKeyboard.instance.removeHandler(_onAnyKey);
     _idleCheck?.cancel();
     _offTimer?.cancel();
-    _countUp.dispose();
     _clock?.cancel();
-    _reveal.dispose();
-    _intro.dispose();
-    _wallFade.dispose();
-    _pulse.dispose();
+    _colonTimer?.cancel();
+    _pulseStop?.cancel();
+    _toastHide?.cancel();
     _wallTimer?.cancel();
-    _driftTimer?.cancel();
-    _drift.dispose();
+    _reveal.dispose();
+    _pulse.dispose();
+    _wallFade.dispose();
+    _glow.dispose();
+    _toast.dispose();
+    _colonOn.dispose();
+    for (final im in [_sharp, _blur, _prevSharp, _prevBlur]) {
+      im?.dispose();
+    }
     _rootFocus.dispose();
     _firstTileFocus.dispose();
     super.dispose();
+  }
+
+  // ------------------------------------------------------------------ build
+
+  /// A part that moves: [matrix] is recomputed each frame of [anim]; [child] is built
+  /// once and kept as a finished picture between the two repaint boundaries.
+  Widget _moving(Listenable anim, Matrix4 Function() matrix, Widget child, {Alignment alignment = Alignment.topLeft}) {
+    final still = RepaintBoundary(child: child);
+    return RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: anim,
+        child: still,
+        builder: (_, c) => Transform(transform: matrix(), alignment: alignment, child: c),
+      ),
+    );
   }
 
   @override
@@ -287,6 +482,9 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     final settings = context.watch<AmadiSettings>();
     final online = context.watch<NetworkService>().hasInternetAccess;
     final weather = context.watch<WeatherService>();
+    final h = _now.hour;
+    final part = h < 12 ? 'morning' : (h < 17 ? 'afternoon' : 'evening');
+    final name = guest?.name.trim() ?? '';
     return PopScope(
       canPop: false,
       child: Focus(
@@ -305,239 +503,201 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
           onTap: _welcome ? _dismissWelcome : null,
           child: Scaffold(
             backgroundColor: Colors.black,
-            body: DefaultTextStyle.merge(
-              style: const TextStyle(fontFamily: 'Roboto'),
-              child: _zoomed(settings.uiZoom, AnimatedBuilder(
-              animation: Listenable.merge([_reveal, _intro, _wallFade, _countUp]),
-              builder: (context, _) {
-                final t = Curves.easeInOutCubic.transform(_reveal.value);
-                return Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    RepaintBoundary(
-                      child: ValueListenableBuilder<double>(
-                        valueListenable: _drift,
-                        builder: (_, secs, __) => _background(t, secs),
+            body: Stack(fit: StackFit.expand, children: [
+              // The whole design on a fixed 1920x1080 stage, scaled to the screen.
+              FittedBox(
+                fit: BoxFit.cover,
+                child: SizedBox(
+                  width: _kW,
+                  height: _kH,
+                  child: DefaultTextStyle(
+                    style: const TextStyle(fontFamily: 'Roboto', color: Colors.white, fontSize: 26),
+                    child: Stack(clipBehavior: Clip.hardEdge, children: [
+                      Positioned.fill(
+                        child: RepaintBoundary(
+                          child: CustomPaint(
+                            painter: _BackgroundPainter(
+                              repaint: Listenable.merge([_reveal, _wallFade]),
+                              reveal: _reveal,
+                              wallFade: _wallFade,
+                              sharp: _sharp,
+                              blur: _blur,
+                              prevSharp: _prevSharp,
+                              prevBlur: _prevBlur,
+                            ),
+                          ),
+                        ),
                       ),
-                    ),
-                    // Darken slightly so text stays readable on bright frames.
-                    Container(color: _kTeal.withOpacity(0.18 + 0.2 * (1 - t))),
-                    if (t > 0) IgnorePointer(child: Opacity(opacity: t, child: const _Scrims())),
-                    IgnorePointer(
-                      ignoring: _welcome,
-                      child: _homeUi(settings, online, weather, _reveal.value),
-                    ),
-                    _greeting(t, guest, settings.roomNumber),
-                    if (_welcome)
+                      Positioned.fill(
+                        child: RepaintBoundary(
+                          child: CustomPaint(
+                            painter: _GreetingPainter(
+                              repaint: Listenable.merge([_reveal, _pulse]),
+                              reveal: _reveal,
+                              pulse: _pulse,
+                              welcome: _welcome,
+                              dear: name.isEmpty ? 'Welcome,' : 'Dear $name,',
+                              greeting: 'Good $part${name.isEmpty ? '' : ', '}',
+                              name: name,
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (_welcome || _secs < 0.5) _hint(),
+                      Positioned(right: 96, top: 64, child: _wifi(online)),
+                      Positioned(left: 112, top: 110, child: _clockBlock(weather)),
+                      if (settings.roomNumber.isNotEmpty) Positioned(left: 112, top: 440, child: _roomTag(settings.roomNumber)),
+                      Positioned(left: 112, top: 692, child: _tip()),
                       Positioned(
                         left: 0,
                         right: 0,
-                        bottom: 32,
-                        child: RepaintBoundary(child: AnimatedBuilder(
-                          animation: _pulse,
-                          builder: (_, __) => Opacity(
-                            opacity: (_intro.value * 2 - 1).clamp(0.0, 1.0) * (0.25 + 0.7 * _pulse.value),
-                            child: const Text('Press any button to continue',
-                                textAlign: TextAlign.center, style: TextStyle(color: Colors.white, fontSize: 15)),
+                        bottom: 44,
+                        child: IgnorePointer(
+                          ignoring: _welcome,
+                          child: _Dock(
+                            firstFocus: _firstTileFocus,
+                            reveal: _reveal,
+                            glow: _glow,
                           ),
-                        )),
+                        ),
                       ),
-                    if (_offWarning) _offWarningPanel(),
-                  ],
-                );
-              },
-            )),
-            ),
+                      Positioned(right: 96, top: 126, child: _toastCard(settings)),
+                      if (_warm) const Positioned(left: 0, top: 0, child: _WarmUp()),
+                    ]),
+                  ),
+                ),
+              ),
+              if (_offWarning) _offWarningPanel(),
+            ]),
           ),
         ),
       ),
     );
   }
 
-  /// Renders the whole home screen in a smaller logical canvas and scales it up to
-  /// fill the panel, so a low-resolution TV shows larger clock/dock/welcome. 1.0 = off.
-  Widget _zoomed(double zoom, Widget child) {
-    if (zoom <= 1.0) return child;
-    return LayoutBuilder(builder: (ctx, c) {
-      final w = c.maxWidth / zoom, h = c.maxHeight / zoom;
-      return ClipRect(
-        child: Transform.scale(
-          scale: zoom,
-          alignment: Alignment.center,
-          child: OverflowBox(
-            minWidth: w, maxWidth: w, minHeight: h, maxHeight: h,
-            child: MediaQuery(
-              data: MediaQuery.of(ctx).copyWith(size: Size(w, h)),
-              child: SizedBox(width: w, height: h, child: child),
-            ),
-          ),
-        ),
-      );
-    });
+  Widget _hint() {
+    return Positioned(
+      left: 0,
+      right: 0,
+      bottom: 90,
+      child: _moving(Listenable.merge([_reveal, _pulse]), () {
+        final bob = _welcome ? -10 * Curves.easeInOut.transform(_pulse.value) : 0.0;
+        final drop = 240 * _seg(_secs, 0, .45, _cHint);
+        return Matrix4.translationValues(0, bob + drop, 0);
+      },
+          const Text('Press any button to continue',
+              textAlign: TextAlign.center, style: TextStyle(fontSize: 26, color: Color(0x99FFFFFF)))),
+    );
   }
 
-  Widget _background(double t, double secs) {
-    Widget img(String p) => Image.asset(
-          p,
-          fit: BoxFit.cover,
-          width: double.infinity,
-          height: double.infinity,
-          gaplessPlayback: true,
-          errorBuilder: (_, __, ___) => Container(color: _kTeal),
-        );
-    // Pre-blurred copies are faded instead of blurring live (the TV GPU is too slow).
-    Widget layer(int i) {
-      final path = _kWallpapers[i];
-      final stack = Stack(fit: StackFit.expand, children: [
-        // While only the welcome shows, the blurred copy covers the sharp one completely,
-        // so skip drawing the sharp photo underneath (cheaper on these slow TVs).
-        if (t > 0) img(path),
-        if (t < 1) Opacity(opacity: (1 - t).clamp(0.0, 1.0), child: img(_blurOf(path))),
-      ]);
-      // Home screen drift: a slow zoom (up to 12%) and pan that swings out and back over
-      // 40 seconds, starting from still, in a different direction for each photo. Nothing
-      // moves on the welcome (t = 0); it fades in as the home screen appears (t -> 1).
-      final amp = t;
-      if (amp <= 0 || secs <= 0) return stack;
-      final s = 0.5 - 0.5 * math.cos(2 * math.pi * secs / 40.0);
-      const dirs = [Offset(1, 0.4), Offset(-1, 0.3), Offset(0.6, -1), Offset(-0.5, -0.8), Offset(1, -0.5), Offset(-1, -0.4), Offset(0.3, 1)];
-      final d = dirs[i % dirs.length];
-      final scale = 1 + amp * 0.12 * s;
-      return ClipRect(
-        child: Transform(
-          alignment: Alignment.center,
-          transform: Matrix4.identity()
-            ..scale(scale, scale)
-            ..translate(amp * d.dx * 40 * s, amp * d.dy * 26 * s),
-          child: stack,
-        ),
-      );
-    }
+  Widget _wifi(bool online) {
+    return RepaintBoundary(
+      child: CustomPaint(
+        size: const Size(34, 34),
+        painter: _WifiPainter(repaint: _reveal, reveal: _reveal, online: online),
+      ),
+    );
+  }
 
-    final f = Curves.easeInOut.transform(_wallFade.value);
-    return Stack(fit: StackFit.expand, children: [
-      if (f < 1) layer(_prevWallIndex),
-      Opacity(opacity: f, child: layer(_wallIndex)),
+  Widget _clockBlock(WeatherService weather) {
+    final h12 = _now.hour % 12 == 0 ? 12 : _now.hour % 12;
+    final chars = '$h12:${_now.minute.toString().padLeft(2, '0')}'.split('');
+    const digitStyle = TextStyle(
+        fontFamily: 'Roboto',
+        fontWeight: FontWeight.w300,
+        fontSize: 120,
+        height: 1,
+        letterSpacing: -3,
+        color: Colors.white,
+        fontFeatures: [ui.FontFeature.tabularFigures()]);
+    final temp = weather.tempC;
+    final date = '${DateFormat('EEEE, d MMMM').format(_now)}${temp == null ? '' : '  ·  $temp°C'}';
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+      Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
+        children: [
+          for (var i = 0; i < chars.length; i++)
+            _moving(_reveal, () {
+              final p = _seg(_secs, .6 + i * .08, .9, _cDrop);
+              return Matrix4.translationValues(0, -360 * (1 - p), 0)..rotateZ(-12 * math.pi / 180 * (1 - p));
+            },
+                chars[i] == ':'
+                    ? ValueListenableBuilder<bool>(
+                        valueListenable: _colonOn,
+                        builder: (_, on, __) => Text(':', style: digitStyle.copyWith(color: on ? Colors.white : const Color(0x26FFFFFF))),
+                      )
+                    : Text(chars[i], style: digitStyle),
+                alignment: Alignment.center),
+          const SizedBox(width: 14),
+          _moving(_reveal, () {
+            final p = _seg(_secs, 1.15, .6, _cPop);
+            return Matrix4.diagonal3Values(p, p, 1);
+          }, Text(DateFormat('a').format(_now), style: const TextStyle(fontSize: 34, color: Color(0xD9FFFFFF))),
+              alignment: Alignment.center),
+        ],
+      ),
+      const SizedBox(height: 14),
+      _moving(_reveal, () => Matrix4.translationValues(-900 * (1 - _seg(_secs, .95, 1, _cSlide)), 0, 0),
+          Text(date, style: const TextStyle(fontSize: 28, color: Color(0xE6FFFFFF)))),
     ]);
   }
 
-  Widget _greeting(double t, Guest? guest, String room) {
-    final introT = Curves.easeOut.transform(_intro.value);
-    final scale = ui.lerpDouble(1.6, 1.0, t)!;
-    final align = Alignment.lerp(Alignment.center, Alignment.topRight, t)!;
-    final lineAlign = Alignment.lerp(Alignment.center, Alignment.centerRight, t)!;
-    // Shadows only on the home screen, not on the power-on greeting.
-    final shadows = t > 0.05
-        ? [for (final sh in _kShadow) Shadow(color: sh.color.withOpacity(sh.color.opacity * t), blurRadius: sh.blurRadius, offset: sh.offset)]
-        : const <Shadow>[];
-
-    final lines = <Widget>[];
-    if (guest != null) {
-      lines.add(Text('Dear ${guest.name},',
-          style: TextStyle(fontFamily: _kSerif, color: Colors.white, fontSize: 30, fontWeight: FontWeight.w500, height: 1.15, shadows: shadows)));
-      // Half the name size, always one line (shrinks to fit rather than wrap or cut).
-      lines.add(FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Text('Welcome to $_kResortName',
-              maxLines: 1, softWrap: false, style: TextStyle(color: Colors.white, fontSize: 15, shadows: shadows))));
-      if (room.isNotEmpty && t > 0) {
-        lines.add(Opacity(
-            opacity: t,
-            child: Text('Room $room',
-                style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w600, height: 1.4, shadows: shadows))));
-      }
-    } else {
-      if (t < 1) {
-        lines.add(Opacity(
-          opacity: 1 - t,
-          child: const Text('Welcome to $_kResortName',
-              style: TextStyle(fontFamily: _kSerif, color: Colors.white, fontSize: 24, fontWeight: FontWeight.w500)),
-        ));
-      }
-      // Empty room: the corner still shows which room this is.
-      if (room.isNotEmpty && t > 0) {
-        lines.add(Opacity(
-            opacity: t,
-            child: Text('Room $room',
-                style: TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.w600, shadows: shadows))));
-      }
-    }
-    if (lines.isEmpty) return const SizedBox.shrink();
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(48, 32, 48, 32),
-      child: Align(
-        alignment: align,
-        child: Transform.translate(
-          offset: Offset(0, 14 * (1 - introT)),
-          child: Opacity(
-            opacity: introT,
-            child: Transform.scale(
-              scale: scale,
-              alignment: align,
-              child: ConstrainedBox(
-                // Keep the big centred welcome inside the screen at any scale.
-                constraints: BoxConstraints(maxWidth: (MediaQuery.of(context).size.width - 120) / scale),
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: IntrinsicWidth(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [for (final l in lines) Align(alignment: lineAlign, child: l)],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
+  Widget _roomTag(String room) {
+    return _moving(
+      _reveal,
+      () => Matrix4.translationValues(-500 * (1 - _seg(_secs, .85, .9, _cSlide)), 0, 0),
+      Row(mainAxisSize: MainAxisSize.min, children: [
+        Text('ROOM $room', style: const TextStyle(fontSize: 24, letterSpacing: 3, color: _kGold)),
+        const SizedBox(width: 18),
+        _moving(
+          _reveal,
+          () => Matrix4.diagonal3Values(_seg(_secs, 1.25, .9, _cBg), 1, 1),
+          const SizedBox(width: 140, height: 2, child: ColoredBox(color: _kGold)),
+          alignment: Alignment.centerLeft,
         ),
-      ),
+      ]),
     );
   }
 
-  /// [r] runs 0 to 1 as the welcome panel is dismissed: the clock block glides in
-  /// from the right, the dock rises from the bottom, then the ticker fades in.
-  Widget _homeUi(AmadiSettings settings, bool online, WeatherService weather, double r) {
-    double phase(double a, double b) => Curves.easeOutCubic.transform(((r - a) / (b - a)).clamp(0.0, 1.0));
-    // Never fully 0: at 1/255 the parts are still drawn (invisibly) during the
-    // welcome, so artwork, text and shaders are ready before the animation starts.
-    const warm = 0.005;
-    final clock = phase(0.30, 0.80);
-    final dock = phase(0.35, 0.75);
-    final ticker = phase(0.75, 1.0);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(48, 32, 48, 28),
-      child: Stack(
-        children: [
-          Align(
-            alignment: Alignment.topLeft,
-            child: Opacity(
-              opacity: clock < warm ? warm : clock,
-              child: Transform.translate(
-                offset: Offset(140 * (1 - clock), 0),
-                child: RepaintBoundary(child: _clockAndWeather(online, weather, settings.weatherPlace)),
-              ),
-            ),
+  Widget _tip() {
+    return _moving(_reveal, () => Matrix4.translationValues(-1100 * (1 - _seg(_secs, 1.7, 1, _cTip)), 0, 0), const _Ticker());
+  }
+
+  Widget _toastCard(AmadiSettings s) {
+    final t = s.dinnerTime.split(':');
+    var last = '';
+    if (t.length == 2) {
+      final h = int.tryParse(t[0]), m = int.tryParse(t[1]);
+      if (h != null && m != null) {
+        last = DateFormat('h:mm a').format(DateTime(2000, 1, 1, h, m).add(const Duration(minutes: 15)));
+      }
+    }
+    final dial = s.restaurant.trim();
+    final sub = ['Last orders $last', if (dial.isNotEmpty) '$dial for dinner'].join('  ·  ');
+    return _moving(
+      _toast,
+      () => Matrix4.translationValues(620 * (1 - _toastIn.value), 0, 0),
+      Container(
+        width: 470,
+        padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 22),
+        decoration: BoxDecoration(
+          color: const Color(0x9E140A04),
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(color: const Color(0x59F3D9A4)),
+        ),
+        child: Row(children: [
+          const Icon(Icons.restaurant, color: _kGold, size: 44),
+          const SizedBox(width: 22),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+              const Text('Kitchen closes in 15 minutes', style: TextStyle(fontSize: 28, fontWeight: FontWeight.w500)),
+              const SizedBox(height: 6),
+              Text(sub, style: const TextStyle(fontSize: 22, color: Color(0xD9FFFFFF))),
+            ]),
           ),
-          Align(
-            alignment: Alignment.bottomCenter,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Opacity(opacity: ticker < warm ? warm : ticker, child: const RepaintBoundary(child: _Ticker())),
-                const SizedBox(height: 18),
-                Opacity(
-                  opacity: dock < warm ? warm : dock,
-                  child: Transform.translate(
-                    offset: Offset(0, 160 * (1 - dock)),
-                    child: _Dock(firstFocus: _firstTileFocus, onOpenSettings: _openSettings, reveal: r),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
+        ]),
       ),
     );
   }
@@ -554,95 +714,6 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
         const SizedBox(height: 10),
         const Text('Press any button to keep it on', style: TextStyle(color: _kMint, fontSize: 20)),
       ]),
-    );
-  }
-
-  /// "hh:mm" counting up from 00:00 while the clock appears, then the real time.
-  Widget _clockText() {
-    const style = TextStyle(
-        fontFamily: 'Roboto',
-        color: Colors.white,
-        fontSize: 46,
-        fontWeight: FontWeight.w500,
-        height: 1,
-        shadows: _kShadow,
-        fontFeatures: [ui.FontFeature.tabularFigures()]);
-    final v = Curves.easeOutCubic.transform(_countUp.value);
-    final h12 = _now.hour % 12 == 0 ? 12 : _now.hour % 12;
-    final h = (h12 * v).round();
-    final m = (_now.minute * v).round();
-    String two(int n) => n.toString().padLeft(2, '0');
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.baseline,
-      textBaseline: TextBaseline.alphabetic,
-      children: [
-        Text('${two(h)}:${two(m)}', style: style),
-        Opacity(opacity: v, child: Text(' ${DateFormat('a').format(_now)}', style: style)),
-      ],
-    );
-  }
-
-  Widget _clockAndWeather(bool online, WeatherService weather, String place) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        _clockText(),
-        const SizedBox(height: 6),
-        Row(mainAxisSize: MainAxisSize.min, children: [
-          Text(DateFormat('EEEE, d MMMM').format(_now), style: const TextStyle(color: Colors.white, fontSize: 14, shadows: _kShadow)),
-          const SizedBox(width: 8),
-          Icon(online ? Icons.wifi : Icons.wifi_off,
-              size: 16, color: Colors.white, shadows: _kShadow),
-        ]),
-        if (weather.tempC != null) ...[
-          const SizedBox(height: 8),
-          Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(weather.icon, size: 22, color: Colors.white, shadows: _kShadow),
-            const SizedBox(width: 6),
-            Text('${weather.tempC}°C',
-                style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w500, shadows: _kShadow)),
-            const SizedBox(width: 8),
-            // No place name: guests know they're in Goa.
-            Text(weather.description,
-                style: const TextStyle(color: Colors.white, fontSize: 12, shadows: _kShadow)),
-          ]),
-        ],
-      ],
-    );
-  }
-
-  Widget _infoStrip(AmadiSettings s) {
-    final items = <List<String>>[
-      ['Breakfast', s.breakfast],
-      ['Housekeeping', s.housekeeping],
-      ['Front desk', s.frontDesk],
-      ['Restaurant', s.restaurant],
-    ].where((e) => e[1].isNotEmpty).toList();
-    return Row(
-      children: [
-        for (var i = 0; i < items.length; i++) ...[
-          if (i > 0) const SizedBox(width: 12),
-          Expanded(
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-              decoration: BoxDecoration(color: _kTeal.withOpacity(0.72), borderRadius: BorderRadius.circular(10)),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                Text(items[i][0], style: const TextStyle(color: _kMint, fontSize: 15)),
-                const SizedBox(height: 2),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(items[i][1],
-                      maxLines: 1,
-                      style: const TextStyle(color: _kText, fontSize: 20, fontWeight: FontWeight.w500)),
-                ),
-              ]),
-            ),
-          ),
-        ],
-      ],
     );
   }
 
@@ -693,12 +764,251 @@ App? resolveDockApp(DockSlot slot, List<App> apps, AmadiSettings settings) {
   return null;
 }
 
+// ==================================================================== painters
+
+/// Photo (sharp, with its blurred copy on top during the welcome) and the dark shading.
+/// One painter, plain alpha: no extra layers for the TV to blend.
+class _BackgroundPainter extends CustomPainter {
+  final Animation<double> reveal, wallFade;
+  final ui.Image? sharp, blur, prevSharp, prevBlur;
+  _BackgroundPainter({
+    required Listenable repaint,
+    required this.reveal,
+    required this.wallFade,
+    required this.sharp,
+    required this.blur,
+    required this.prevSharp,
+    required this.prevBlur,
+  }) : super(repaint: repaint);
+
+  static final Paint _img = Paint()..filterQuality = FilterQuality.low;
+
+  void _photo(Canvas canvas, Size size, ui.Image? s, ui.Image? b, double alpha, double secs) {
+    final scale = 1.12 - 0.12 * _seg(secs, 0, 1.8, _cBg);
+    final blurA = 1 - _seg(secs, 0, 1.2, Curves.ease);
+    canvas.save();
+    canvas.translate(size.width / 2, size.height / 2);
+    canvas.scale(scale);
+    canvas.translate(-size.width / 2, -size.height / 2);
+    final dst = Offset.zero & size;
+    // While the blurred copy covers it completely, skip the sharp photo.
+    if (s != null && blurA < 1) {
+      _img.color = Color.fromRGBO(0, 0, 0, alpha);
+      canvas.drawImageRect(s, _coverSrc(s, size), dst, _img);
+    }
+    if (b != null && blurA > 0) {
+      _img.color = Color.fromRGBO(0, 0, 0, alpha * blurA);
+      canvas.drawImageRect(b, _coverSrc(b, size), dst, _img);
+    }
+    canvas.restore();
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawRect(Offset.zero & size, Paint()..color = const Color(0xFF0F2A2C));
+    final secs = reveal.value * _kRevealSecs;
+    final f = Curves.easeInOut.transform(wallFade.value);
+    if (f < 1 && (prevSharp != null || prevBlur != null)) _photo(canvas, size, prevSharp, prevBlur, 1, secs);
+    _photo(canvas, size, sharp, blur, f < 1 && (prevSharp != null || prevBlur != null) ? f : 1, secs);
+    // Shading: left side and bottom, fading in with the home screen.
+    final a = _seg(secs, 0, 1.2, Curves.ease);
+    if (a > 0) {
+      final r = Offset.zero & size;
+      canvas.drawRect(
+          r,
+          Paint()
+            ..shader = ui.Gradient.linear(Offset.zero, Offset(size.width * .55, 0),
+                [Color.fromRGBO(20, 10, 4, .6 * a), const Color.fromRGBO(20, 10, 4, 0)]));
+      canvas.drawRect(
+          r,
+          Paint()
+            ..shader = ui.Gradient.linear(Offset(0, size.height * .45), Offset(0, size.height),
+                [const Color.fromRGBO(0, 0, 0, 0), Color.fromRGBO(0, 0, 0, .85 * a)]));
+    }
+  }
+
+  @override
+  bool shouldRepaint(_BackgroundPainter old) =>
+      old.sharp != sharp || old.blur != blur || old.prevSharp != prevSharp || old.prevBlur != prevBlur;
+}
+
+/// The greeting: "Dear Name," big in the centre on the welcome; its letters rise out and
+/// "Good afternoon, Name" rises in, letter by letter, as both lines move to the left.
+/// One painter draws every letter (no widget per letter).
+class _GreetingPainter extends CustomPainter {
+  final Animation<double> reveal, pulse;
+  final bool welcome;
+  final String dear, greeting, name;
+  _GreetingPainter({
+    required Listenable repaint,
+    required this.reveal,
+    required this.pulse,
+    required this.welcome,
+    required this.dear,
+    required this.greeting,
+    required this.name,
+  }) : super(repaint: repaint) {
+    _layout();
+  }
+
+  static const double _x = 112, _y1 = 490, _y2 = 614;
+  late double _fs, _lineH, _w1, _w3, _s1;
+  late List<(TextPainter, double)> _dearGlyphs, _greetGlyphs;
+  late TextPainter _line2;
+
+  TextStyle _style(double fs, {bool italic = false}) => TextStyle(
+      fontFamily: _kSerif, fontSize: fs, color: Colors.white, fontStyle: italic ? FontStyle.italic : FontStyle.normal, height: 1);
+
+  /// Each letter with its x position (taken from the whole line, so spacing stays right).
+  List<(TextPainter, double)> _glyphs(List<(String, bool)> runs, double fs) {
+    final spans = [for (final r in runs) TextSpan(text: r.$1, style: _style(fs, italic: r.$2))];
+    final whole = TextPainter(text: TextSpan(children: spans), textDirection: TextDirection.ltr)..layout();
+    final out = <(TextPainter, double)>[];
+    var index = 0;
+    for (final r in runs) {
+      for (final ch in r.$1.split('')) {
+        final x = whole.getOffsetForCaret(TextPosition(offset: index), Rect.zero).dx;
+        final tp = TextPainter(text: TextSpan(text: ch, style: _style(fs, italic: r.$2)), textDirection: TextDirection.ltr)
+          ..layout();
+        out.add((tp, x));
+        index += ch.length;
+      }
+    }
+    whole.dispose();
+    return out;
+  }
+
+  double _width(List<(String, bool)> runs, double fs) {
+    final tp = TextPainter(
+        text: TextSpan(children: [for (final r in runs) TextSpan(text: r.$1, style: _style(fs, italic: r.$2))]),
+        textDirection: TextDirection.ltr)
+      ..layout();
+    final w = tp.width;
+    tp.dispose();
+    return w;
+  }
+
+  void _layout() {
+    final greetRuns = [(greeting, false), if (name.isNotEmpty) (name, true)];
+    // Long names: the home greeting shrinks to fit (at most 1700 px wide).
+    final w2at84 = _width(greetRuns, 84);
+    _fs = 84 * math.min(1.0, 1700 / (w2at84 * 1.04));
+    _lineH = _fs * 1.3;
+    _dearGlyphs = _glyphs([(dear, false)], _fs);
+    _greetGlyphs = _glyphs(greetRuns, _fs);
+    _w1 = _width([(dear, false)], _fs);
+    // The welcome line is scaled up less for long names, so it stays on screen.
+    _s1 = math.min(1.3, 1720 / _w1);
+    _line2 = TextPainter(
+        text: TextSpan(text: 'Welcome to $_kResortName', style: _style(34).copyWith(color: const Color(0xF2FFFFFF))),
+        textDirection: TextDirection.ltr)
+      ..layout();
+    _w3 = _line2.width;
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = reveal.value * _kRevealSecs;
+    // Line 1: from big and centred to its place on the left.
+    final p1 = _seg(s, 0, 1.6, _cLine);
+    final tx1 = ((_kW - _w1 * _s1) / 2 - _x) * (1 - p1);
+    final ty1 = -110 * (1 - p1);
+    final sc1 = _s1 + (1 - _s1) * p1;
+    canvas.save();
+    canvas.translate(_x + tx1, _y1 + ty1);
+    canvas.scale(sc1);
+    if (welcome && pulse.value > 0) {
+      // Gentle breathing on the welcome.
+      final b = 1 + .02 * Curves.easeInOut.transform(pulse.value);
+      final ox = _w1 * .3, oy = _lineH / 2;
+      canvas.translate(ox, oy);
+      canvas.scale(b);
+      canvas.translate(-ox, -oy);
+    }
+    final width = math.max(_w1, _greetGlyphs.isEmpty ? 0.0 : _greetGlyphs.last.$2 + _greetGlyphs.last.$1.width);
+    canvas.clipRect(Rect.fromLTWH(-4, 0, width + _fs * .4, _lineH));
+    for (var i = 0; i < _dearGlyphs.length; i++) {
+      final g = _dearGlyphs[i];
+      final p = _seg(s, .35 + i * .03, .5, _cOut);
+      if (p >= 1) continue;
+      g.$1.paint(canvas, Offset(g.$2, (_lineH - g.$1.height) / 2 - _lineH * p));
+    }
+    for (var i = 0; i < _greetGlyphs.length; i++) {
+      final g = _greetGlyphs[i];
+      final p = _seg(s, .6 + i * .04, .75, _cIn);
+      if (p <= 0) continue;
+      g.$1.paint(canvas, Offset(g.$2, (_lineH - g.$1.height) / 2 + _lineH * (1 - p)));
+    }
+    canvas.restore();
+    // Line 2: "Welcome to Amadi Beach Front Resort", from big and centred to the left.
+    final p2 = _seg(s, .06, 1.6, _cLine);
+    const s2 = 1.6;
+    canvas.save();
+    canvas.translate(_x + ((_kW - _w3 * s2) / 2 - _x) * (1 - p2), _y2 - 66 * (1 - p2));
+    canvas.scale(s2 + (1 - s2) * p2);
+    _line2.paint(canvas, Offset.zero);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_GreetingPainter old) =>
+      old.dear != dear || old.greeting != greeting || old.name != name || old.welcome != welcome;
+}
+
+/// Wi-Fi symbol whose arcs pop in one after another (crossed out when offline).
+class _WifiPainter extends CustomPainter {
+  final Animation<double> reveal;
+  final bool online;
+  _WifiPainter({required Listenable repaint, required this.reveal, required this.online}) : super(repaint: repaint);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = reveal.value * _kRevealSecs;
+    canvas.scale(size.width / 24);
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.8
+      ..strokeCap = StrokeCap.round
+      ..color = online ? Colors.white : const Color(0x80FFFFFF);
+    // a1 = dot ... a4 = outer arc; each pops in from its bottom centre.
+    void pop(double delay, Offset origin, void Function() draw) {
+      final p = _seg(s, delay, .5, _cPop);
+      if (p <= 0) return;
+      canvas.save();
+      canvas.translate(origin.dx, origin.dy);
+      canvas.scale(p);
+      canvas.translate(-origin.dx, -origin.dy);
+      draw();
+      canvas.restore();
+    }
+
+    pop(1.7, const Offset(12, 20.5), () => canvas.drawCircle(const Offset(12, 19.5), 1, paint..style = PaintingStyle.fill));
+    paint.style = PaintingStyle.stroke;
+    pop(1.8, const Offset(12, 16), () => canvas.drawPath(_arc(8.5, 16, 15.5), paint));
+    pop(1.9, const Offset(12, 12.5), () => canvas.drawPath(_arc(5, 12.5, 19), paint));
+    pop(2.0, const Offset(12, 9), () => canvas.drawPath(_arc(2, 9, 22), paint));
+    if (!online && s > 2.2) canvas.drawLine(const Offset(3, 3), const Offset(21, 21), paint..color = Colors.white);
+  }
+
+  /// Arc through (x0,y) and (x1,y) bulging upwards, like the design's SVG paths.
+  Path _arc(double x0, double y, double x1) {
+    final r = (x1 - x0) * .75;
+    return Path()
+      ..moveTo(x0, y)
+      ..arcToPoint(Offset(x1, y), radius: Radius.circular(r));
+  }
+
+  @override
+  bool shouldRepaint(_WifiPainter old) => old.online != online;
+}
+
+// ==================================================================== dock
+
 class _Dock extends StatefulWidget {
   final FocusNode firstFocus;
-  final VoidCallback onOpenSettings;
-  /// 0 to 1 as the home screen appears: tiles rise one by one, left to right.
-  final double reveal;
-  const _Dock({required this.firstFocus, required this.onOpenSettings, this.reveal = 1});
+  final Animation<double> reveal;
+  final Animation<double> glow;
+  const _Dock({required this.firstFocus, required this.reveal, required this.glow});
 
   @override
   State<_Dock> createState() => _DockState();
@@ -709,6 +1019,7 @@ class _DockState extends State<_Dock> {
     widget.firstFocus,
     for (var i = 1; i < kDockSlots.length; i++) FocusNode(debugLabel: 'amadi-dock-$i'),
   ];
+  int _selected = 0;
 
   @override
   void dispose() {
@@ -718,10 +1029,10 @@ class _DockState extends State<_Dock> {
     super.dispose();
   }
 
-  KeyEventResult _move(int index, KeyEvent event) {
+  KeyEventResult _move(int index, int count, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) return KeyEventResult.ignored;
     if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
-      if (index < _nodes.length - 1) _nodes[index + 1].requestFocus();
+      if (index < count - 1) _nodes[index + 1].requestFocus();
       return KeyEventResult.handled;
     }
     if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
@@ -736,76 +1047,138 @@ class _DockState extends State<_Dock> {
 
   @override
   Widget build(BuildContext context) {
-    final firstFocus = widget.firstFocus;
     final apps = context.watch<AppsService>().applications;
     final settings = context.watch<AmadiSettings>();
     final slots = settings.youtubeOnly ? kDockSlots.where((s) => s.id == 'youtube').toList() : kDockSlots;
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: const Color(0x40FFFFFF),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: const Color(0x59FFFFFF), width: 1),
-      ),
-      child: FocusTraversalGroup(
-        policy: ReadingOrderTraversalPolicy(),
-        // Tiles keep the four-app width; with fewer apps (YouTube only) the dock
-        // shrinks to fit them instead of leaving an empty bar.
-        child: LayoutBuilder(builder: (context, c) {
-          final n = kDockSlots.length;
-          final tileW = (c.maxWidth - 12 * (n - 1)) / n;
-          return Row(
-            mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              for (var i = 0; i < slots.length; i++) ...[
-                if (i > 0) const SizedBox(width: 12),
-                Builder(builder: (_) {
-                  // Each tile starts a little after the one to its left.
-                  final start = 0.45 + i * 0.09;
-                  final t = ((widget.reveal - start) / 0.28).clamp(0.0, 1.0);
-                  final p = Curves.easeOutBack.transform(t);
-                  final tile = SizedBox(
-                    width: tileW,
-                    child: _AppTile(
-                      slot: slots[i],
-                      app: resolveDockApp(slots[i], apps, settings),
-                      focusNode: _nodes[i],
-                      onArrow: (e) => _move(i, e),
-                    ),
-                  );
-                  // Same widget structure at every frame so tiles keep their state.
-                  return Opacity(
-                    opacity: t >= 1 ? 1.0 : p.clamp(0.005, 1.0),
-                    child: Transform.translate(offset: Offset(0, t >= 1 ? 0 : 40 * (1 - p)), child: tile),
-                  );
-                }),
-              ],
-            ],
-          );
-        }),
+    // Where each tile starts along the row (for the glint that crosses the whole dock).
+    final xs = <double>[];
+    var x = 0.0;
+    for (var i = 0; i < slots.length; i++) {
+      xs.add(x);
+      x += (i == _selected ? 368 : 300) + 30;
+    }
+    final rowWidth = x - 30;
+    return FocusTraversalGroup(
+      policy: ReadingOrderTraversalPolicy(),
+      child: Row(
+        mainAxisSize: MainAxisSize.max,
+        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (var i = 0; i < slots.length; i++) ...[
+            if (i > 0) const SizedBox(width: 30),
+            _Tile(
+              key: ValueKey(slots[i].id),
+              index: i,
+              slot: slots[i],
+              app: resolveDockApp(slots[i], apps, settings),
+              focusNode: _nodes[i],
+              reveal: widget.reveal,
+              glow: widget.glow,
+              glintX: xs[i],
+              glintDistance: rowWidth + 240,
+              onFocused: () {
+                if (_selected != i) setState(() => _selected = i);
+              },
+              onArrow: (e) => _move(i, slots.length, e),
+            ),
+          ],
+        ],
       ),
     );
   }
 }
 
-class _AppTile extends StatefulWidget {
+class _Tile extends StatefulWidget {
+  final int index;
   final DockSlot slot;
   final App? app;
-  final FocusNode? focusNode;
-  final KeyEventResult Function(KeyEvent)? onArrow;
-  const _AppTile({required this.slot, required this.app, this.focusNode, this.onArrow});
+  final FocusNode focusNode;
+  final Animation<double> reveal, glow;
+  final double glintX, glintDistance;
+  final VoidCallback onFocused;
+  final KeyEventResult Function(KeyEvent) onArrow;
+  const _Tile({
+    super.key,
+    required this.index,
+    required this.slot,
+    required this.app,
+    required this.focusNode,
+    required this.reveal,
+    required this.glow,
+    required this.glintX,
+    required this.glintDistance,
+    required this.onFocused,
+    required this.onArrow,
+  });
 
   @override
-  State<_AppTile> createState() => _AppTileState();
+  State<_Tile> createState() => _TileState();
 }
 
-class _AppTileState extends State<_AppTile> {
+class _TileState extends State<_Tile> with SingleTickerProviderStateMixin {
+  /// 0 = small tile with reflection, 1 = selected (big, outline, name, glow).
+  late final AnimationController _sel =
+      AnimationController(vsync: this, animationBehavior: AnimationBehavior.preserve, duration: const Duration(milliseconds: 220));
+  ui.Image? _art;
+  ui.Image? _reflection;
+  String? _artKey;
   String? _refreshedPkg;
 
-  /// Shows cached artwork straight away; asks Android once per launcher start
-  /// for fresh artwork (picks up app updates) and saves it to disk.
-  void _refresh(AppsService apps, String pkg) {
+  @override
+  void initState() {
+    super.initState();
+    _sel.value = widget.focusNode.hasFocus || widget.index == 0 ? 1 : 0;
+  }
+
+  @override
+  void dispose() {
+    _sel.dispose();
+    _art?.dispose();
+    _reflection?.dispose();
+    super.dispose();
+  }
+
+  /// Own artwork from the launcher, else the app's banner (saved on disk by DockIconCache).
+  void _ensureArt(AppsService apps) {
+    final own = _kDockArt[widget.slot.id];
+    final pkg = widget.app?.packageName ?? DockIconCache.lastPackage[widget.slot.id];
+    if (widget.app != null) DockIconCache.rememberSlot(widget.slot.id, widget.app!.packageName);
+    final key = own ?? (pkg == null ? null : 'pkg:$pkg:${DockIconCache.mem[pkg]?.$1.length}');
+    if (key == null || key == _artKey) {
+      if (own == null && pkg != null) _refreshBanner(apps, pkg);
+      return;
+    }
+    _artKey = key;
+    () async {
+      try {
+        ui.Image img;
+        if (own != null) {
+          img = await _decodeAsset(own, width: 512);
+        } else {
+          final cached = DockIconCache.mem[pkg];
+          if (cached == null) return;
+          img = await _decodeBytes(cached.$1);
+        }
+        final refl = await _bakeReflection(img);
+        if (!mounted) {
+          img.dispose();
+          refl.dispose();
+          return;
+        }
+        setState(() {
+          _art?.dispose();
+          _reflection?.dispose();
+          _art = img;
+          _reflection = refl;
+        });
+      } catch (_) {}
+    }();
+    if (own == null && pkg != null) _refreshBanner(apps, pkg);
+  }
+
+  /// Asks Android once per launcher start for fresh artwork (picks up app updates).
+  void _refreshBanner(AppsService apps, String pkg) {
     if (_refreshedPkg == pkg) return;
     _refreshedPkg = pkg;
     () async {
@@ -822,113 +1195,344 @@ class _AppTileState extends State<_AppTile> {
     }();
   }
 
-  @override
-  Widget build(BuildContext context) {
+  /// The tile's mirror image under it, made once: the bottom of the artwork, flipped,
+  /// fading out downwards, at 18% strength. Drawn later as a plain picture.
+  static Future<ui.Image> _bakeReflection(ui.Image art) async {
+    const w = 300.0, h = 60.0;
+    final rec = ui.PictureRecorder();
+    final c = Canvas(rec);
+    c.save();
+    c.translate(0, h);
+    c.scale(1, -1);
+    // The artwork as shown on a 300x169 tile; its bottom 60 px end up flipped here.
+    c.drawImageRect(art, _coverSrc(art, const Size(300, 169)), const Rect.fromLTWH(0, h - 169, w, 169),
+        Paint()..filterQuality = FilterQuality.medium);
+    c.restore();
+    c.drawRect(
+        const Rect.fromLTWH(0, 0, w, h),
+        Paint()
+          ..blendMode = BlendMode.dstIn
+          ..shader = ui.Gradient.linear(Offset.zero, const Offset(0, h), [const Color.fromRGBO(0, 0, 0, .18), const Color.fromRGBO(0, 0, 0, 0)]));
+    final pic = rec.endRecording();
+    final img = await pic.toImage(w.toInt(), h.toInt());
+    pic.dispose();
+    return img;
+  }
+
+  void _activate() {
     final app = widget.app;
     final appsService = context.read<AppsService>();
-    final loading = !appsService.initialized;
-    // Before the app list has loaded, draw what this tile showed last time.
-    final pkg = app?.packageName ?? (loading ? DockIconCache.lastPackage[widget.slot.id] : null);
     if (app != null) {
-      DockIconCache.rememberSlot(widget.slot.id, app.packageName);
-      _refresh(appsService, app.packageName);
+      Navigator.of(context).push(PageRouteBuilder<void>(
+        opaque: true,
+        transitionDuration: const Duration(milliseconds: 250),
+        pageBuilder: (_, __, ___) => _PrivacySplash(appName: widget.slot.label, onDone: () => appsService.launchApp(app)),
+        transitionsBuilder: (_, a, __, child) => FadeTransition(opacity: a, child: child),
+      ));
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('${widget.slot.label} is not installed on this TV. Please contact the front desk.'),
+      ));
     }
-    final cached = pkg == null ? null : DockIconCache.mem[pkg];
-    return _FocusTile(
-      focusNode: widget.focusNode,
-      onArrow: widget.onArrow,
-      onActivate: () {
-        if (app != null) {
-          Navigator.of(context).push(PageRouteBuilder<void>(
-            opaque: true,
-            transitionDuration: const Duration(milliseconds: 250),
-            pageBuilder: (_, __, ___) => _PrivacySplash(appName: widget.slot.label, onDone: () => appsService.launchApp(app)),
-            transitionsBuilder: (_, a, __, child) => FadeTransition(opacity: a, child: child),
-          ));
-        } else {
-          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text('${widget.slot.label} is not installed on this TV. Please contact the front desk.'),
-          ));
-        }
-      },
-      builder: (focused) => Container(
-        height: 76,
-        clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(color: const Color(0xFFF1EFE8), borderRadius: BorderRadius.circular(12)),
-        child: cached != null
-            ? (cached.$2
-                ? Image.memory(cached.$1, fit: BoxFit.cover, gaplessPlayback: true)
-                // Phone apps only have a square icon: show it centred on black.
-                : Container(
-                    color: Colors.black,
-                    padding: const EdgeInsets.all(10),
-                    child: Image.memory(cached.$1, fit: BoxFit.contain, gaplessPlayback: true),
-                  ))
-            : Center(
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  Text(widget.slot.label, style: const TextStyle(color: Color(0xFF2C2C2A), fontSize: 14)),
-                  if (app == null && !loading)
-                    const Text('Not installed', style: TextStyle(color: Color(0xFF888780), fontSize: 11)),
-                ]),
-              ),
-      ),
-    );
   }
-}
-
-/// A D-pad focusable tile with a white focus ring and slight zoom.
-class _FocusTile extends StatefulWidget {
-  final FocusNode? focusNode;
-  final VoidCallback onActivate;
-  final KeyEventResult Function(KeyEvent)? onArrow;
-  final Widget Function(bool focused) builder;
-  const _FocusTile({this.focusNode, required this.onActivate, this.onArrow, required this.builder});
-
-  @override
-  State<_FocusTile> createState() => _FocusTileState();
-}
-
-class _FocusTileState extends State<_FocusTile> {
-  bool _focused = false;
 
   @override
   Widget build(BuildContext context) {
-    return Focus(
+    final appsService = context.read<AppsService>();
+    _ensureArt(appsService);
+    final loading = !appsService.initialized;
+    final i = widget.index;
+    final content = Focus(
       focusNode: widget.focusNode,
-      onFocusChange: (f) => setState(() => _focused = f),
+      onFocusChange: (f) {
+        if (f) {
+          widget.onFocused();
+          _sel.forward();
+        } else {
+          _sel.reverse();
+        }
+      },
       onKeyEvent: (node, event) {
         if (event is KeyDownEvent &&
             (event.logicalKey == LogicalKeyboardKey.select ||
                 event.logicalKey == LogicalKeyboardKey.enter ||
                 event.logicalKey == LogicalKeyboardKey.numpadEnter ||
                 event.logicalKey == LogicalKeyboardKey.gameButtonA)) {
-          widget.onActivate();
+          _activate();
           return KeyEventResult.handled;
         }
-        return widget.onArrow?.call(event) ?? KeyEventResult.ignored;
+        return widget.onArrow(event);
       },
       child: GestureDetector(
-        onTap: widget.onActivate,
-        child: AnimatedScale(
-          scale: _focused ? 1.06 : 1.0,
-          duration: const Duration(milliseconds: 150),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 150),
-            padding: const EdgeInsets.all(3),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(15),
-              border: Border.all(color: _focused ? Colors.white : Colors.transparent, width: 2.5),
+        onTap: _activate,
+        child: AnimatedBuilder(
+          animation: _sel,
+          builder: (context, _) {
+            final f = Curves.easeOut.transform(_sel.value);
+            final w = 300 + 68 * f, h = 169 + 38 * f;
+            return Column(mainAxisSize: MainAxisSize.min, children: [
+              SizedBox(height: 38 * (1 - f)),
+              Stack(clipBehavior: Clip.none, children: [
+                if (f > 0)
+                  Positioned(
+                    left: -40,
+                    top: -40,
+                    width: w + 80,
+                    height: h + 80,
+                    child: RepaintBoundary(
+                      child: CustomPaint(painter: _GlowPainter(repaint: widget.glow, glow: widget.glow, strength: f)),
+                    ),
+                  ),
+                SizedBox(
+                  width: w,
+                  height: h,
+                  child: RepaintBoundary(
+                    child: CustomPaint(
+                      painter: _TileArtPainter(
+                        repaint: widget.reveal,
+                        reveal: widget.reveal,
+                        art: _art,
+                        selected: f,
+                        glintX: widget.glintX,
+                        glintDistance: widget.glintDistance,
+                      ),
+                      child: _art == null
+                          ? Center(
+                              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                                Text(widget.slot.label, style: const TextStyle(fontSize: 30, color: _kText)),
+                                if (widget.app == null && !loading)
+                                  const Text('Not installed', style: TextStyle(fontSize: 20, color: Color(0xFF888780))),
+                              ]),
+                            )
+                          : null,
+                    ),
+                  ),
+                ),
+                if (f > 0)
+                  Positioned(
+                    left: -10,
+                    top: -10,
+                    width: w + 20,
+                    height: h + 20,
+                    child: CustomPaint(painter: _OutlinePainter(f)),
+                  ),
+              ]),
+              SizedBox(
+                width: w,
+                height: 68,
+                child: Stack(clipBehavior: Clip.none, children: [
+                  if (f < 1 && _reflection != null)
+                    Positioned(
+                      left: (w - 300) / 2,
+                      top: 8,
+                      child: Opacity(opacity: 1 - f, child: RawImage(image: _reflection, width: 300, height: 60)),
+                    ),
+                  if (f > 0)
+                    Positioned(
+                      left: -40,
+                      right: -40,
+                      top: 18,
+                      child: Opacity(
+                        opacity: f,
+                        child: Text(widget.slot.label,
+                            textAlign: TextAlign.center, style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w500)),
+                      ),
+                    ),
+                ]),
+              ),
+            ]);
+          },
+        ),
+      ),
+    );
+    // Rise in with a slight tilt, one after another.
+    return RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: widget.reveal,
+        child: content,
+        builder: (_, c) {
+          final s = widget.reveal.value * _kRevealSecs;
+          final p = _seg(s, 1.0 + i * .09, .8, _cTile);
+          if (p >= 1) return c!;
+          final m = Matrix4.identity()
+            ..setEntry(3, 2, 1 / 1200)
+            ..translate(0.0, 460 * (1 - p))
+            ..rotateX(40 * math.pi / 180 * (1 - p))
+            ..scale(.85 + .15 * p, .85 + .15 * p);
+          return Transform(transform: m, alignment: Alignment.bottomCenter, child: c);
+        },
+      ),
+    );
+  }
+}
+
+/// Artwork on a rounded tile, plus the glint that crosses the dock once (0.5 s).
+class _TileArtPainter extends CustomPainter {
+  final Animation<double> reveal;
+  final ui.Image? art;
+  final double selected, glintX, glintDistance;
+  _TileArtPainter({
+    required Listenable repaint,
+    required this.reveal,
+    required this.art,
+    required this.selected,
+    required this.glintX,
+    required this.glintDistance,
+  }) : super(repaint: repaint);
+
+  static final Paint _img = Paint()..filterQuality = FilterQuality.medium;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final r = RRect.fromRectAndRadius(Offset.zero & size, Radius.circular(16 + 2 * selected));
+    canvas.save();
+    canvas.clipRRect(r);
+    canvas.drawRect(Offset.zero & size, Paint()..color = const Color(0xFF212121));
+    final a = art;
+    if (a != null) {
+      _img.color = Color.fromRGBO(0, 0, 0, .9 + .1 * selected);
+      canvas.drawImageRect(a, _coverSrc(a, size), Offset.zero & size, _img);
+    }
+    // Glint: one band moving along the whole row at constant speed; each tile shows it
+    // while it passes over that tile.
+    final s = reveal.value * _kRevealSecs;
+    if (s > 2.1 && s < 2.65) {
+      final g = -200 + glintDistance * ((s - 2.1) / .5) - glintX;
+      if (g > -200 && g < size.width + 40) {
+        const bw = 160.0;
+        final skew = size.height * math.tan(18 * math.pi / 180);
+        final path = Path()
+          ..moveTo(g + skew / 2, 0)
+          ..lineTo(g + bw + skew / 2, 0)
+          ..lineTo(g + bw - skew / 2, size.height)
+          ..lineTo(g - skew / 2, size.height)
+          ..close();
+        canvas.drawPath(
+            path,
+            Paint()
+              ..shader = ui.Gradient.linear(Offset(g, 0), Offset(g + bw, 0),
+                  [const Color(0x00FFFFFF), const Color(0x73FFFFFF), const Color(0x00FFFFFF)], [0, .5, 1]));
+      }
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_TileArtPainter old) =>
+      old.art != art || old.selected != selected || old.glintX != glintX || old.glintDistance != glintDistance;
+}
+
+/// White outline around the selected tile, 5 px away from it.
+class _OutlinePainter extends CustomPainter {
+  final double strength;
+  _OutlinePainter(this.strength);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // The tile sits 10 px inside this box: outline 5 px wide, 5 px from the tile.
+    final r = RRect.fromRectAndRadius(const Offset(2.5, 2.5) & Size(size.width - 5, size.height - 5), const Radius.circular(25.5));
+    canvas.drawRRect(
+        r,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 5
+          ..color = Color.fromRGBO(255, 255, 255, strength));
+  }
+
+  @override
+  bool shouldRepaint(_OutlinePainter old) => old.strength != strength;
+}
+
+/// Warm golden glow behind the selected tile: 3 slow pulses after the dock lands, then still.
+class _GlowPainter extends CustomPainter {
+  final Animation<double> glow;
+  final double strength;
+  _GlowPainter({required Listenable repaint, required this.glow, required this.strength}) : super(repaint: repaint);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // 3 cycles over the controller's 7.2 s: 0 -> 1 -> 0 each.
+    final cycle = (glow.value * 3) % 1.0;
+    final w = glow.value >= 1 ? 0.0 : Curves.easeInOut.transform(cycle < .5 ? cycle * 2 : 2 - cycle * 2);
+    final scale = .9 + .18 * w;
+    final alpha = (.6 + .4 * w) * strength;
+    final c = size.center(Offset.zero);
+    canvas.translate(c.dx, c.dy);
+    canvas.scale(scale);
+    canvas.translate(-c.dx, -c.dy);
+    final rect = Offset.zero & size;
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(rect, const Radius.circular(60)),
+      Paint()
+        ..shader = ui.Gradient.radial(c, math.min(size.width, size.height) / 2,
+            [Color.fromRGBO(243, 217, 164, .55 * alpha), const Color.fromRGBO(243, 217, 164, 0)], [0, 1], TileMode.clamp,
+            Matrix4.diagonal3Values(size.width / size.height, 1, 1).storage..[12] = c.dx * (1 - size.width / size.height)),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_GlowPainter old) => old.strength != strength;
+}
+
+/// Drawn invisibly for 1.5 s when the welcome appears: one of each kind of thing the
+/// home screen draws (text sizes and fonts, rounded clip, gradients, outline, glow),
+/// so the TV prepares them before the animation instead of during it.
+class _WarmUp extends StatelessWidget {
+  const _WarmUp();
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: Opacity(
+        opacity: .01,
+        child: SizedBox(
+          width: 400,
+          height: 300,
+          child: Stack(children: [
+            const Text('0123456789:AMPM', style: TextStyle(fontWeight: FontWeight.w300, fontSize: 120, letterSpacing: -3)),
+            const Positioned(
+                top: 120,
+                child: Text('Good afternoon, ROOM Friday', style: TextStyle(fontFamily: _kSerif, fontSize: 84))),
+            const Positioned(
+                top: 220,
+                child: Text('Netflix YouTube', style: TextStyle(fontFamily: _kSerif, fontSize: 84, fontStyle: FontStyle.italic))),
+            Positioned(
+              left: 20,
+              top: 20,
+              width: 368,
+              height: 207,
+              child: CustomPaint(
+                painter: _TileArtPainter(
+                    repaint: const AlwaysStoppedAnimation<double>(0),
+                    reveal: const AlwaysStoppedAnimation<double>(2.3 / _kRevealSecs),
+                    art: null,
+                    selected: 1,
+                    glintX: 0,
+                    glintDistance: 600),
+              ),
             ),
-            child: widget.builder(_focused),
-          ),
+            Positioned(left: 10, top: 10, width: 388, height: 227, child: CustomPaint(painter: _OutlinePainter(1))),
+            Positioned(
+              left: 0,
+              top: 0,
+              width: 448,
+              height: 287,
+              child: CustomPaint(
+                  painter: _GlowPainter(
+                      repaint: const AlwaysStoppedAnimation<double>(.1),
+                      glow: const AlwaysStoppedAnimation<double>(.1),
+                      strength: 1)),
+            ),
+          ]),
         ),
       ),
     );
   }
 }
 
+// ==================================================================== other screens
 
-/// Shown for 6 seconds before a streaming app opens.
+/// Shown for 5 seconds before a streaming app opens.
 class _PrivacySplash extends StatefulWidget {
   final String appName;
   final VoidCallback onDone;
@@ -1002,8 +1606,7 @@ class _PrivacySplashState extends State<_PrivacySplash> with SingleTickerProvide
   }
 }
 
-
-/// One message at a time from the TV Tickr sheet, fading every 8 seconds.
+/// One tip at a time from the TV Tickr sheet, changing every 8 seconds.
 class _Ticker extends StatefulWidget {
   const _Ticker();
   @override
@@ -1012,7 +1615,7 @@ class _Ticker extends StatefulWidget {
 
 class _TickerState extends State<_Ticker> with SingleTickerProviderStateMixin {
   late final AnimationController _fade = AnimationController(
-      vsync: this, animationBehavior: AnimationBehavior.preserve, duration: const Duration(milliseconds: 700), value: 1);
+      vsync: this, animationBehavior: AnimationBehavior.preserve, duration: const Duration(milliseconds: 600), value: 1);
   Timer? _timer;
   int _index = 0;
 
@@ -1023,6 +1626,7 @@ class _TickerState extends State<_Ticker> with SingleTickerProviderStateMixin {
   }
 
   Future<void> _next() async {
+    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
     final n = context.read<TickerService>().messages.length;
     if (n < 2 || !mounted) return;
     await _fade.reverse();
@@ -1054,84 +1658,24 @@ class _TickerState extends State<_Ticker> with SingleTickerProviderStateMixin {
   @override
   Widget build(BuildContext context) {
     final msgs = context.watch<TickerService>().messages;
-    if (msgs.isEmpty) return const SizedBox(height: 44);
-    final i = _index % msgs.length;
-    final msg = msgs[i];
+    if (msgs.isEmpty) return const SizedBox(height: 40);
+    final msg = msgs[_index % msgs.length];
     return SizedBox(
-      height: 44,
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        FadeTransition(
-          opacity: _fade,
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(_iconFor(msg), color: Colors.white, size: 22, shadows: _kShadow),
-            const SizedBox(width: 10),
-            Flexible(
-              child: Text(msg,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w500, shadows: _kShadow)),
-            ),
-          ]),
-        ),
-        const SizedBox(height: 6),
-        if (msgs.length > 1)
-          Row(mainAxisSize: MainAxisSize.min, children: [
-            for (var d = 0; d < msgs.length; d++)
-              Container(
-                width: 6,
-                height: 6,
-                margin: const EdgeInsets.symmetric(horizontal: 3),
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: d == i ? Colors.white : Colors.white38,
-                ),
-              ),
-          ]),
-      ]),
+      height: 40,
+      child: FadeTransition(
+        opacity: _fade,
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(_iconFor(msg), color: _kGold, size: 28),
+          const SizedBox(width: 14),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1500),
+            child: Text(msg,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 26, color: Color(0xE6FFFFFF))),
+          ),
+        ]),
+      ),
     );
-  }
-}
-
-
-/// Soft dark gradients at the top and bottom so white text stays readable on
-/// bright wallpapers.
-class _Scrims extends StatelessWidget {
-  const _Scrims();
-  @override
-  Widget build(BuildContext context) {
-    return const Stack(fit: StackFit.expand, children: [
-      Align(
-        alignment: Alignment.topCenter,
-        child: FractionallySizedBox(
-          heightFactor: 0.38,
-          widthFactor: 1,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [Color(0x73000000), Color(0x00000000)],
-              ),
-            ),
-          ),
-        ),
-      ),
-      Align(
-        alignment: Alignment.bottomCenter,
-        child: FractionallySizedBox(
-          heightFactor: 0.45,
-          widthFactor: 1,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.bottomCenter,
-                end: Alignment.topCenter,
-                colors: [Color(0x66000000), Color(0x00000000)],
-              ),
-            ),
-          ),
-        ),
-      ),
-    ]);
   }
 }

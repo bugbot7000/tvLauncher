@@ -99,6 +99,7 @@ public class AmadiWifiService extends Service {
         h.postDelayed(new Runnable() {
             @Override public void run() {
                 AmadiQuietHours.check(AmadiWifiService.this);
+                AmadiDinnerReminder.check(AmadiWifiService.this);
                 h.postDelayed(this, 2000);
             }
         }, 2000);
