@@ -45,6 +45,7 @@ const _kWallpapers = [
   'assets/wallpapers/Wall_5.jpg',
   'assets/wallpapers/Wall_6.jpg',
   'assets/wallpapers/Wall_7.jpg',
+  'assets/wallpapers/Wall_8.jpg',
 ];
 const _kWallpaperInterval = Duration(seconds: 60);
 String _blurOf(String p) => p.replaceFirst('.jpg', '_blur.jpg');
