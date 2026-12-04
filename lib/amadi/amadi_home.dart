@@ -563,7 +563,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
                       Positioned(right: 96, top: 64, child: _wifi(online)),
                       Positioned(left: 112, top: 110, child: _clockBlock(weather)),
                       if (settings.roomNumber.isNotEmpty) Positioned(left: 112, top: 440, child: _roomTag(settings.roomNumber)),
-                      Positioned(left: 112, top: 692, child: _tip()),
+                      Positioned(left: 112, top: 618, child: _tip()),
                       Positioned(
                         left: 0,
                         right: 0,
@@ -974,7 +974,15 @@ class _GreetingPainter extends CustomPainter {
       canvas.translate(-ox, -oy);
     }
     canvas.scale(s2 + (1 - s2) * p2);
-    _line2.paint(canvas, Offset.zero);
+    // Not on the home screen: it fades away as the home screen comes in (the tip uses the space).
+    final fade = 1 - _seg(s, .2, .6, Curves.easeOut);
+    if (fade >= 1) {
+      _line2.paint(canvas, Offset.zero);
+    } else if (fade > 0) {
+      canvas.saveLayer(Rect.fromLTWH(-10, -10, _w3 + 20, _line2.height + 20), Paint()..color = Color.fromRGBO(0, 0, 0, fade));
+      _line2.paint(canvas, Offset.zero);
+      canvas.restore();
+    }
     canvas.restore();
   }
 
@@ -1686,21 +1694,21 @@ class _TickerState extends State<_Ticker> with SingleTickerProviderStateMixin {
   @override
   Widget build(BuildContext context) {
     final msgs = context.watch<TickerService>().messages;
-    if (msgs.isEmpty) return const SizedBox(height: 50);
+    if (msgs.isEmpty) return const SizedBox(height: 64);
     final msg = msgs[_index % msgs.length];
     return SizedBox(
-      height: 50,
+      height: 64,
       child: FadeTransition(
         opacity: _fade,
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Icon(_iconFor(msg), color: _kGold, size: 38),
-          const SizedBox(width: 16),
+          Icon(_iconFor(msg), color: _kGold, size: 50),
+          const SizedBox(width: 20),
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 1500),
             child: Text(msg,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 36, color: Colors.white)),
+                style: const TextStyle(fontSize: 48, color: Colors.white)),
           ),
         ]),
       ),
