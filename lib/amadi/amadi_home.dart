@@ -53,7 +53,6 @@ class AmadiHome extends StatefulWidget {
 }
 
 class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, WidgetsBindingObserver {
-  DateTime? _lockUntil;
   late final AnimationController _reveal; // 0 = welcome, 1 = home
   late final AnimationController _intro; // welcome text entrance
   int _wallIndex = 0;
@@ -257,9 +256,6 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     // Back on the home screen (e.g. after closing an app): re-check the guest name.
     if (state == AppLifecycleState.resumed && mounted) {
       _lastInput = DateTime.now();
-      // Back from an app during the checkout lock (e.g. it was just closed): explain why.
-      final until = context.read<GuestService>().lockedUntil;
-      if (until != null && !_welcome) showCheckoutScreen(context, until);
       context.read<GuestService>().refresh();
       context.read<TickerService>().refresh();
     }
@@ -287,9 +283,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
 
   @override
   Widget build(BuildContext context) {
-    final guestService = context.watch<GuestService>();
-    final guest = guestService.guest;
-    _lockUntil = guestService.lockedUntil;
+    final guest = context.watch<GuestService>().guest;
     final settings = context.watch<AmadiSettings>();
     final online = context.watch<NetworkService>().hasInternetAccess;
     final weather = context.watch<WeatherService>();
@@ -334,16 +328,6 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
                       child: _homeUi(settings, online, weather, _reveal.value),
                     ),
                     _greeting(t, guest, settings.roomNumber),
-                    if (_welcome && _lockUntil != null)
-                      Positioned(
-                        left: 0,
-                        right: 0,
-                        bottom: 84,
-                        child: Opacity(
-                          opacity: Curves.easeOut.transform(_intro.value),
-                          child: _CheckoutBanner(until: _lockUntil!),
-                        ),
-                      ),
                     if (_welcome)
                       Positioned(
                         left: 0,
@@ -541,10 +525,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Opacity(
-                    opacity: ticker < warm ? warm : ticker,
-                    child: RepaintBoundary(
-                        child: _lockUntil != null ? _CheckoutBanner(until: _lockUntil!) : const _Ticker())),
+                Opacity(opacity: ticker < warm ? warm : ticker, child: const RepaintBoundary(child: _Ticker())),
                 const SizedBox(height: 18),
                 Opacity(
                   opacity: dock < warm ? warm : dock,
@@ -857,10 +838,7 @@ class _AppTileState extends State<_AppTile> {
       focusNode: widget.focusNode,
       onArrow: widget.onArrow,
       onActivate: () {
-        final lockUntil = context.read<GuestService>().lockedUntil;
-        if (app != null && lockUntil != null && kStreamingApps.contains(app.packageName)) {
-          showCheckoutScreen(context, lockUntil);
-        } else if (app != null) {
+        if (app != null) {
           Navigator.of(context).push(PageRouteBuilder<void>(
             opaque: true,
             transitionDuration: const Duration(milliseconds: 250),
@@ -949,105 +927,6 @@ class _FocusTileState extends State<_FocusTile> {
   }
 }
 
-
-/// Same list as AmadiDeviceOwner.STREAMING_APPS on the Android side.
-const kStreamingApps = {
-  'com.google.android.youtube.tv',
-  'com.amazon.amazonvideo.livingroom',
-  'com.graymatrix.did',
-  'com.apple.atve.androidtv.appletv',
-  'com.netflix.mediaclient',
-  'com.netflix.ninja',
-  'in.startv.hotstar',
-};
-
-/// One line under the clock area / on the welcome while the checkout lock is on.
-class _CheckoutBanner extends StatelessWidget {
-  final DateTime until;
-  const _CheckoutBanner({required this.until});
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      height: 44,
-      child: Row(mainAxisSize: MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, children: [
-        const Icon(Icons.logout, color: Colors.white, size: 22, shadows: _kShadow),
-        const SizedBox(width: 10),
-        Flexible(
-          child: Text('Checkout time: streaming apps are paused while this room is prepared for the next guest',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w500, shadows: _kShadow)),
-        ),
-      ]),
-    );
-  }
-}
-
-bool _checkoutScreenOpen = false;
-
-/// Full-screen checkout message (when an app is chosen, or one was closed, during the lock).
-void showCheckoutScreen(BuildContext context, DateTime until) {
-  if (_checkoutScreenOpen) return;
-  _checkoutScreenOpen = true;
-  final frontDesk = context.read<AmadiSettings>().frontDesk;
-  Navigator.of(context)
-      .push(PageRouteBuilder<void>(
-        opaque: true,
-        transitionDuration: const Duration(milliseconds: 250),
-        pageBuilder: (_, __, ___) => _CheckoutScreen(until: until, frontDesk: frontDesk),
-        transitionsBuilder: (_, a, __, child) => FadeTransition(opacity: a, child: child),
-      ))
-      .whenComplete(() => _checkoutScreenOpen = false);
-}
-
-class _CheckoutScreen extends StatelessWidget {
-  final DateTime until;
-  final String frontDesk;
-  const _CheckoutScreen({required this.until, required this.frontDesk});
-
-  @override
-  Widget build(BuildContext context) {
-    return Focus(
-      autofocus: true,
-      onKeyEvent: (_, e) {
-        if (e is KeyDownEvent) Navigator.of(context).maybePop();
-        return KeyEventResult.handled;
-      },
-      child: GestureDetector(
-        onTap: () => Navigator.of(context).maybePop(),
-        child: Scaffold(
-          backgroundColor: _kTeal,
-          body: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 780),
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                const Icon(Icons.logout, color: _kMint, size: 72),
-                const SizedBox(height: 26),
-                const Text('Checkout time',
-                    style: TextStyle(color: _kText, fontSize: 44, fontWeight: FontWeight.w600)),
-                const SizedBox(height: 22),
-                Text(
-                  'Streaming apps are paused while this room is prepared for the next guest.',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: _kMint, fontSize: 28, height: 1.45),
-                ),
-                const SizedBox(height: 18),
-                Text(
-                  'Staying longer? Please contact the front desk${frontDesk.isEmpty ? '' : ' ($frontDesk)'}.',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: _kText, fontSize: 26, height: 1.45),
-                ),
-                const SizedBox(height: 40),
-                const Text('Press any button to go back', style: TextStyle(color: Colors.white54, fontSize: 18)),
-              ]),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
 
 /// Shown for 6 seconds before a streaming app opens.
 class _PrivacySplash extends StatefulWidget {

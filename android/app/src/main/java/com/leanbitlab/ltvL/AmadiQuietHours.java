@@ -76,8 +76,7 @@ public class AmadiQuietHours {
             long now = System.currentTimeMillis();
             if (now - lastToast < 10000) return;
             lastToast = now;
-            final String msg = "Quiet hours from " + label(start) + " to " + label(end)
-                    + ". The volume is kept a little lower so everyone can rest. Thank you!";
+            final String msg = "Quiet hours: volume is limited until " + label(end) + ".";
             new Handler(Looper.getMainLooper()).post(() -> {
                 try {
                     Toast.makeText(c.getApplicationContext(), msg, Toast.LENGTH_LONG).show();

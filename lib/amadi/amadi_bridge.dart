@@ -24,24 +24,6 @@ class AmadiBridge {
     }
   }
 
-  /// Checkout lock state from the TV: lockedUntil (ms, 0 = none), decidedToday, source.
-  static Future<Map<String, dynamic>> checkoutLockState() async {
-    try {
-      final m = await _channel.invokeMethod<Map<dynamic, dynamic>>('checkoutLockState');
-      return (m ?? {}).cast<String, dynamic>();
-    } catch (_) {
-      return {};
-    }
-  }
-
-  /// Records today's checkout-lock decision. [until] null = no lock today.
-  static Future<void> checkoutLockDecide(DateTime? until, String source) async {
-    try {
-      await _channel.invokeMethod('checkoutLockDecide',
-          {'until': until?.millisecondsSinceEpoch ?? 0, 'source': source});
-    } catch (_) {}
-  }
-
   static Future<bool> signOutNow() async {
     try {
       return await _channel.invokeMethod<bool>('signOutNow') ?? false;

@@ -32,100 +32,7 @@ class GuestService extends ChangeNotifier {
     }
     refresh();
     _timer = Timer.periodic(const Duration(minutes: 15), (_) => refresh());
-    _readLock();
-    _lockTimer = Timer.periodic(const Duration(seconds: 30), (_) => _lockTick());
   }
-
-  // ------------------------------------------------------------ checkout lock
-  Timer? _lockTimer;
-  DateTime? _lockedUntil;
-  DateTime? _lastWindowCheck;
-
-  /// Streaming apps are locked until this time (null = not locked).
-  DateTime? get lockedUntil =>
-      _lockedUntil != null && DateTime.now().isBefore(_lockedUntil!) ? _lockedUntil : null;
-  bool get isLocked => lockedUntil != null;
-
-  static DateTime _todayAt(String hhmm, int defH, int defM) {
-    final p = hhmm.split(':');
-    final h = int.tryParse(p.first.trim()) ?? defH;
-    final m = p.length > 1 ? int.tryParse(p[1].trim()) ?? defM : defM;
-    final n = DateTime.now();
-    return DateTime(n.year, n.month, n.day, h, m);
-  }
-
-  DateTime get lockStart => _todayAt(settings.checkoutTime, 11, 0).add(const Duration(minutes: 5));
-  DateTime get unlockAt => _todayAt(settings.unlockTime, 12, 15);
-
-  /// From checkout time (when the leaving guest's name may already be gone) until unlock.
-  bool _inCheckoutPeriod(DateTime now) =>
-      !now.isBefore(_todayAt(settings.checkoutTime, 11, 0)) && now.isBefore(unlockAt);
-  bool _inLockWindow(DateTime now) => !now.isBefore(lockStart) && now.isBefore(unlockAt);
-
-  Future<Map<String, dynamic>> _readLock() async {
-    final st = await AmadiBridge.checkoutLockState();
-    final ms = (st['lockedUntil'] as num?)?.toInt() ?? 0;
-    final until = ms > 0 ? DateTime.fromMillisecondsSinceEpoch(ms) : null;
-    if (until != _lockedUntil) {
-      _lockedUntil = until;
-      notifyListeners();
-    }
-    return st;
-  }
-
-  Future<void> _lockTick() async {
-    final st = await _readLock();
-    final now = DateTime.now();
-    // Inside the window with no decision of ours yet: check the sheet (every 2 minutes at most).
-    if (_inLockWindow(now) && !_decidedByUs(st) &&
-        (_lastWindowCheck == null || now.difference(_lastWindowCheck!) > const Duration(minutes: 2))) {
-      _lastWindowCheck = now;
-      await refresh();
-    }
-    // Lock ended: show the apps again.
-    if (_lockedUntil != null && !now.isBefore(_lockedUntil!)) {
-      _lockedUntil = null;
-      notifyListeners();
-    }
-  }
-
-  static bool _decidedByUs(Map<String, dynamic> st) =>
-      st['decidedToday'] == true && (st['source'] == 'launcher' || st['source'] == 'staff');
-
-  /// Staff: lift today's lock straight away.
-  Future<void> unlockNow() async {
-    await AmadiBridge.checkoutLockDecide(null, 'staff');
-    await _readLock();
-  }
-
-  /// Today's decision, made once in the lock window from a fresh read of the sheet.
-  /// [ok] false = the sheet could not be read.
-  Future<void> _decideLock(bool ok, String name, {bool unknown = false}) async {
-    final now = DateTime.now();
-    if (now.year < 2026) return; // TV clock not set yet
-    if (!settings.checkoutLock) {
-      final st = await _readLock();
-      if (_lockedUntil != null && st['source'] != 'staff') await AmadiBridge.checkoutLockDecide(null, 'staff');
-      await _readLock();
-      return;
-    }
-    if (!_inLockWindow(now)) return;
-    final st = await _readLock();
-    if (_decidedByUs(st)) return;
-    if (!ok) {
-      // No internet: lock (unless already locked); a later successful check can lift it.
-      if (st['decidedToday'] != true) await AmadiBridge.checkoutLockDecide(unlockAt, 'offline');
-    } else {
-      final before = settings.preCheckoutGuest.trim().toLowerCase();
-      // Who was in the room before checkout is unknown (e.g. just installed): don't lock.
-      final known = !unknown && settings.knowsPreCheckoutGuest;
-      final changed = known && (name.trim().isEmpty || name.trim().toLowerCase() != before);
-      await AmadiBridge.checkoutLockDecide(changed ? unlockAt : null, 'launcher');
-    }
-    await _readLock();
-  }
-
-
 
   Guest? get guest => _guest;
   String get status => _status;
@@ -134,7 +41,6 @@ class GuestService extends ChangeNotifier {
   @override
   void dispose() {
     _timer?.cancel();
-    _lockTimer?.cancel();
     super.dispose();
   }
 
@@ -142,8 +48,6 @@ class GuestService extends ChangeNotifier {
     final room = settings.roomNumber;
     if (room.isEmpty) {
       _setGuest(null, 'Room number not set');
-      // No room set up: never lock (there's no guest to compare).
-      await _decideLock(true, '', unknown: true);
       return;
     }
     try {
@@ -155,7 +59,6 @@ class GuestService extends ChangeNotifier {
       final res = await http.get(uri).timeout(const Duration(seconds: 15));
       if (res.statusCode != 200 || res.body.trimLeft().startsWith('<')) {
         _setGuest(_guest, 'Sheet not readable (is it shared by link?)');
-        await _decideLock(false, '');
         return;
       }
       final rows = parseCsv(res.body);
@@ -171,15 +74,9 @@ class GuestService extends ChangeNotifier {
         if (settings.youtubeOnly) await settings.setYoutubeOnly(false);
       }
       _setGuest(g, 'OK');
-      final name = g?.name ?? '';
-      // Outside the checkout period, remember who is in the room (the guest who
-      // may check out tomorrow).
-      if (!_inCheckoutPeriod(DateTime.now())) await settings.setPreCheckoutGuest(name);
-      await _decideLock(true, name);
     } catch (e) {
       // Keep the previous guest when offline.
       _setGuest(_guest, 'Offline: $e');
-      await _decideLock(false, '');
     }
   }
 

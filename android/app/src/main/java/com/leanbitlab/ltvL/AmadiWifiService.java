@@ -84,11 +84,11 @@ public class AmadiWifiService extends Service {
                 .postDelayed(() -> AmadiUpdater.checkAsync(AmadiWifiService.this, true), 45 * 1000L);
         // CVTE (Onwa) TVs: make sure the TV powers on when mains power returns.
         AmadiCvtePower.applyAsync(this);
-        // Checkout lock: every 2 seconds, close a streaming app if the lock is on.
-        lockThread = new android.os.HandlerThread("amadi-lock");
+        // Quiet hours: every 2 seconds (and on each volume change), keep the volume
+        // at or below the quiet limit.
+        lockThread = new android.os.HandlerThread("amadi-quiet");
         lockThread.start();
         final android.os.Handler h = new android.os.Handler(lockThread.getLooper());
-        h.post(() -> AmadiCheckoutLock.allowUsageAccess(AmadiWifiService.this));
         // Quiet hours: react straight away when the volume is changed.
         volumeChanged = new android.content.BroadcastReceiver() {
             @Override public void onReceive(Context c, Intent i) {
@@ -98,7 +98,6 @@ public class AmadiWifiService extends Service {
         registerReceiver(volumeChanged, new android.content.IntentFilter("android.media.VOLUME_CHANGED_ACTION"));
         h.postDelayed(new Runnable() {
             @Override public void run() {
-                try { AmadiCheckoutLock.tick(AmadiWifiService.this); } catch (Throwable ignored) {}
                 AmadiQuietHours.check(AmadiWifiService.this);
                 h.postDelayed(this, 2000);
             }

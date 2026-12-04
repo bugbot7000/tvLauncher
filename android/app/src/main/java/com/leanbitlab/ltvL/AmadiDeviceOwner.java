@@ -60,7 +60,6 @@ public final class AmadiDeviceOwner {
         // the old daily 11:30 alarm if one is still scheduled.
         try { cancelDailySignOut(c); } catch (Exception ignored) {}
         AmadiWifiService.start(c);
-        AmadiCheckoutLock.onWake(c);
         AmadiBridge.applyHostname(c);
         // No click/beep sound on every remote button press (system-wide setting).
         AmadiSelfAdb.shell(c, "settings put system sound_effects_enabled 0");
