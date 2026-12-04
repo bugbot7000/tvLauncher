@@ -40,12 +40,12 @@ import 'weather_service.dart';
 const _kWallpapers = [
   'assets/wallpapers/Wall_1.jpg',
   'assets/wallpapers/Wall_2.jpg',
+  'assets/wallpapers/Wall_8.jpg',
   'assets/wallpapers/Wall_3.jpg',
   'assets/wallpapers/Wall_4.jpg',
   'assets/wallpapers/Wall_5.jpg',
   'assets/wallpapers/Wall_6.jpg',
   'assets/wallpapers/Wall_7.jpg',
-  'assets/wallpapers/Wall_8.jpg',
 ];
 const _kWallpaperInterval = Duration(seconds: 60);
 String _blurOf(String p) => p.replaceFirst('.jpg', '_blur.jpg');
@@ -662,7 +662,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
   Widget _roomTag(String room) {
     return _moving(
       _reveal,
-      () => Matrix4.translationValues(-500 * (1 - _seg(_secs, .85, .9, _cSlide)), 0, 0),
+      () => Matrix4.translationValues(-700 * (1 - _seg(_secs, .85, .9, _cSlide)), 0, 0),
       Row(mainAxisSize: MainAxisSize.min, children: [
         Text('ROOM $room', style: const TextStyle(fontSize: 34, letterSpacing: 4, fontWeight: FontWeight.w500, color: _kGold)),
         const SizedBox(width: 22),
@@ -677,7 +677,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
   }
 
   Widget _tip() {
-    return _moving(_reveal, () => Matrix4.translationValues(-1100 * (1 - _seg(_secs, 1.7, 1, _cTip)), 0, 0), const _Ticker());
+    return _moving(_reveal, () => Matrix4.translationValues(-1800 * (1 - _seg(_secs, 1.7, 1, _cTip)), 0, 0), const _Ticker());
   }
 
   Widget _toastCard(AmadiSettings s) {
