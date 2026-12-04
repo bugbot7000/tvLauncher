@@ -300,6 +300,7 @@ public final class AmadiBridge {
         m.put("ssid", ssid);
         m.put("wifiMac", wifiMac);
         m.put("ethMac", ethMac);
+        m.put("model", (android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL).trim());
         return m;
     }
 

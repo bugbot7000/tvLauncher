@@ -16,6 +16,7 @@ import 'app_installer_page.dart';
 import 'amadi_home.dart' show resolveDockApp;
 import 'amadi_settings.dart';
 import 'guest_service.dart';
+import 'tv_list.dart';
 import 'weather_service.dart';
 
 final FLauncherChannel _channel = FLauncherChannel();
@@ -406,6 +407,16 @@ class _AmadiSettingsPageState extends State<AmadiSettingsPage> with WidgetsBindi
           _row('IP address', _netValue('ip', empty: 'None'), _loadNetwork),
           _row('Wi-Fi MAC address', _netValue('wifiMac'), _loadNetwork),
           _row('Ethernet MAC address', _netValue('ethMac', empty: 'None'), _loadNetwork),
+          _row(
+              'Send this TV to the sheet (TVs tab)',
+              TvList.lastResult.isNotEmpty
+                  ? TvList.lastResult
+                  : (s.tvListSent.isNotEmpty ? 'Sent ${s.tvListSent.split('T').first}' : 'Not sent yet'), () async {
+            await TvList.send(s);
+            if (mounted) setState(() {});
+          }),
+          _row('Sheet link for the TV list', s.tvListUrl.isEmpty ? 'Not set' : s.tvListUrl,
+              () => _editText('Google script web app link', s.tvListUrl, s.setTvListUrl)),
           _row('Open Wi-Fi settings', '', () => _openSystem(() => _channel.openWifiSettings())),
 
           _section('Date and time'),

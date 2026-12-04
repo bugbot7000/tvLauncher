@@ -34,6 +34,7 @@ import 'amadi_settings_page.dart';
 import 'app_installer_page.dart';
 import 'guest_service.dart';
 import 'ticker_service.dart';
+import 'tv_list.dart';
 import 'weather_service.dart';
 
 const _kWallpapers = [
@@ -226,6 +227,8 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
       if (!mounted) return;
       final room = context.read<AmadiSettings>().roomNumber;
       if (room.isNotEmpty) AmadiBridge.setDeviceName('$room TV');
+      // Once per TV: add its model, MAC addresses and room to the sheet's TVs tab.
+      TvList.sendIfNeeded(context.read<AmadiSettings>());
     });
   }
 

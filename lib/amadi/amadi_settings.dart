@@ -27,6 +27,8 @@ const List<DockSlot> kDockSlots = [
 const String kDefaultAppsManifestId = '1dB21sV_ZEcecWgwYkmmAsIOyqGG-AeU_';
 
 const String kSettingsPasscode = '2580';
+/// Google script (web app) that adds a TV's model, MAC addresses and room to the "TVs" tab.
+const String kDefaultTvListUrl = '';
 const String kDefaultGuestUrl =
     'https://script.google.com/macros/s/AKfycbwDiQi-qombK52wT1SsEUHcg_MLTn3O0540AVdUyKMLUo3myMhYRhOAbVhTBQSs6dAlwg/exec?tv=1';
 const String kDefaultSheetId = '1907vOmNeuiRroHDYzcmXfz-iiv_MSmO4xDxoeSG57Q8';
@@ -68,6 +70,15 @@ class AmadiSettings extends ChangeNotifier {
   /// Daily restaurant reminder ("kitchen closes in 15 minutes"), 24h. Empty = off.
   String get dinnerTime => _s('dinner_time', '22:15');
   Future<void> setDinnerTime(String v) => _set('dinner_time', v.trim());
+
+  /// Web address of the Google script that adds this TV to the "TVs" tab.
+  String get tvListUrl => _s('tv_list_url', kDefaultTvListUrl);
+  Future<void> setTvListUrl(String v) => _set('tv_list_url', v.trim());
+
+  /// Set once this TV's details have been added to the "TVs" tab (then never sent again
+  /// automatically).
+  String get tvListSent => _s('tv_list_sent', '');
+  Future<void> setTvListSent(String v) => _set('tv_list_sent', v);
 
   /// Whether the home screen is in front (read by the Android side, so it doesn't
   /// show its own message on top of the home screen's card).
