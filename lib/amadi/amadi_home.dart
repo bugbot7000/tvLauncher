@@ -862,13 +862,13 @@ class _GreetingPainter extends CustomPainter {
   /// Each letter with its x position (taken from the whole line, so spacing stays right).
   List<(TextPainter, double)> _glyphs(List<(String, bool)> runs, double fs) {
     final spans = [for (final r in runs) TextSpan(text: r.$1, style: _style(fs, italic: r.$2))];
-    final whole = TextPainter(text: TextSpan(children: spans), textDirection: TextDirection.ltr)..layout();
+    final whole = TextPainter(text: TextSpan(children: spans), textDirection: ui.TextDirection.ltr)..layout();
     final out = <(TextPainter, double)>[];
     var index = 0;
     for (final r in runs) {
       for (final ch in r.$1.split('')) {
         final x = whole.getOffsetForCaret(TextPosition(offset: index), Rect.zero).dx;
-        final tp = TextPainter(text: TextSpan(text: ch, style: _style(fs, italic: r.$2)), textDirection: TextDirection.ltr)
+        final tp = TextPainter(text: TextSpan(text: ch, style: _style(fs, italic: r.$2)), textDirection: ui.TextDirection.ltr)
           ..layout();
         out.add((tp, x));
         index += ch.length;
@@ -881,7 +881,7 @@ class _GreetingPainter extends CustomPainter {
   double _width(List<(String, bool)> runs, double fs) {
     final tp = TextPainter(
         text: TextSpan(children: [for (final r in runs) TextSpan(text: r.$1, style: _style(fs, italic: r.$2))]),
-        textDirection: TextDirection.ltr)
+        textDirection: ui.TextDirection.ltr)
       ..layout();
     final w = tp.width;
     tp.dispose();
@@ -901,7 +901,7 @@ class _GreetingPainter extends CustomPainter {
     _s1 = math.min(1.3, 1720 / _w1);
     _line2 = TextPainter(
         text: TextSpan(text: 'Welcome to $_kResortName', style: _style(34).copyWith(color: const Color(0xF2FFFFFF))),
-        textDirection: TextDirection.ltr)
+        textDirection: ui.TextDirection.ltr)
       ..layout();
     _w3 = _line2.width;
   }
