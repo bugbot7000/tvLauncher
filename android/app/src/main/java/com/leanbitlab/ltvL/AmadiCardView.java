@@ -2,7 +2,7 @@
  * Amadi additions to Arc Launcher (GPL-3.0-or-later).
  * Message cards shown over any app, in the launcher's style ("A: floating"): a dark card
  * with a thin gold outline, a gold icon, a title and a line under it. Slides in from the
- * right edge, stays a few seconds, slides back out. Drawn by the remote-volume service
+ * appears, stays a few seconds, disappears (no animation). Drawn by the remote-volume service
  * as an accessibility overlay. Sizes are design units for 1920x1080, scaled to the screen.
  */
 package com.omeda.arc;
@@ -35,8 +35,7 @@ final class AmadiCardView extends View {
     private int icon = ICON_FORK;
     private float cardW = 470, cardH = 120; // design units
 
-    private final Runnable hide = () -> animate().translationX(getWidth()).setDuration(450)
-            .setInterpolator(new AccelerateInterpolator()).withEndAction(() -> setVisibility(GONE)).start();
+    private final Runnable hide = () -> setVisibility(GONE);
 
     private AmadiCardView(Context c, float scale, float marginDesign) {
         super(c);
@@ -81,14 +80,11 @@ final class AmadiCardView extends View {
         tw = Math.max(tw, p.measureText(sub));
         cardW = Math.max(420, 30 + 46 + 22 + tw + 34);
         cardH = 120;
+        // Just appears, and just disappears: no animation.
         h.removeCallbacks(hide);
-        animate().cancel();
         setVisibility(VISIBLE);
         requestLayout();
-        post(() -> {
-            setTranslationX(getWidth());
-            animate().translationX(0).setDuration(700).setInterpolator(new OvershootInterpolator(1.1f)).start();
-        });
+        invalidate();
         h.postDelayed(hide, millis);
     }
 
