@@ -258,25 +258,35 @@ public final class AmadiBridge {
                         + "echo EMAC $(cat /sys/class/net/eth0/address 2>/dev/null); "
                         + "echo WIP $(ip -4 -o addr show wlan0 2>/dev/null); "
                         + "echo EIP $(ip -4 -o addr show eth0 2>/dev/null); "
+                        // Second way, for TVs that block reading /sys/class/net (MT9255L).
+                        + "echo WLINK $(ip link show wlan0 2>/dev/null | grep -o 'link/ether [0-9a-fA-F:]*'); "
+                        + "echo ELINK $(ip link show eth0 2>/dev/null | grep -o 'link/ether [0-9a-fA-F:]*'); "
                         + "dumpsys wifi | grep mWifiInfo");
         if (out == null) {
             m.put("error", "Could not read (TV debugging connection refused)");
             return m;
         }
         String wifiMac = "", ethMac = "", wifiIp = "", ethIp = "", ssid = "";
+        String wifiLink = "", ethLink = "", wifiInfoMac = "";
         for (String line : out.split("\n")) {
             String l = line.trim();
             if (l.startsWith("WMAC")) wifiMac = l.substring(4).trim();
             else if (l.startsWith("EMAC")) ethMac = l.substring(4).trim();
             else if (l.startsWith("WIP")) wifiIp = ipOf(l);
             else if (l.startsWith("EIP")) ethIp = ipOf(l);
+            else if (l.startsWith("WLINK")) wifiLink = macOf(l);
+            else if (l.startsWith("ELINK")) ethLink = macOf(l);
             else if (l.contains("mWifiInfo") && l.contains("SSID: ")) {
                 int i = l.indexOf("SSID: ");
                 int j = l.indexOf(", BSSID", i);
                 if (j > i) ssid = l.substring(i + 6, j).replace("\"", "").trim();
             }
+            if (l.contains("mWifiInfo") && l.contains("MAC: ")) wifiInfoMac = macOf(l.substring(l.indexOf("MAC: ")));
         }
         if (ssid.equals("<unknown ssid>")) ssid = "";
+        if (macOf(wifiMac).isEmpty()) wifiMac = !wifiLink.isEmpty() ? wifiLink : wifiInfoMac;
+        if (macOf(ethMac).isEmpty()) ethMac = ethLink;
+        if (wifiMac.equals("02:00:00:00:00:00")) wifiMac = ""; // Android's placeholder, not the real one
         if (!ethIp.isEmpty()) {
             m.put("type", "Ethernet (cable)");
             m.put("ip", ethIp);
@@ -291,6 +301,12 @@ public final class AmadiBridge {
         m.put("wifiMac", wifiMac);
         m.put("ethMac", ethMac);
         return m;
+    }
+
+    /** First "aa:bb:cc:dd:ee:ff" in the text, lower case, or "". */
+    private static String macOf(String text) {
+        java.util.regex.Matcher mm = java.util.regex.Pattern.compile("([0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5})").matcher(text);
+        return mm.find() ? mm.group(1).toLowerCase() : "";
     }
 
     /** "WIP 3: wlan0    inet 192.168.2.195/24 brd ..." -> "192.168.2.195". */
