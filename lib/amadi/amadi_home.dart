@@ -186,9 +186,10 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     _idleCheck = Timer.periodic(const Duration(seconds: 20), (_) => _checkIdle());
     _loadWall(0);
     _wallTimer = Timer.periodic(_kWallpaperInterval, (_) => _nextWall());
-    _clock = Timer.periodic(const Duration(seconds: 5), (_) {
+    _clock = Timer.periodic(const Duration(seconds: 5), (t) {
       final n = DateTime.now();
       if (mounted && n.minute != _now.minute) setState(() => _now = n);
+      if (t.tick % 180 == 0 && mounted) _syncRoom(); // every 15 minutes
     });
     AmadiBridge.onScreenOn(() {
       _showWelcome();
@@ -226,8 +227,16 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
       final room = context.read<AmadiSettings>().roomNumber;
       if (room.isNotEmpty) AmadiBridge.setDeviceName('$room TV');
       // Once per TV: add its model, MAC addresses and room to the sheet's TVs tab.
-      TvList.sendIfNeeded(context.read<AmadiSettings>());
+      await TvList.sendIfNeeded(context.read<AmadiSettings>());
+      if (mounted) _syncRoom();
     });
+  }
+
+  /// Room number changed in the sheet's TVs tab: take it and load that room's guest.
+  Future<void> _syncRoom() async {
+    final settings = context.read<AmadiSettings>();
+    final room = await TvList.syncRoom(settings);
+    if (room != null && mounted) context.read<GuestService>().refresh();
   }
 
   // ------------------------------------------------------------------ photos
@@ -456,6 +465,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
       settings.setHomeVisible(true);
       _touch();
       if (_sharp == null) _loadWall(_wallIndex);
+      _syncRoom();
       context.read<GuestService>().refresh();
       context.read<TickerService>().refresh();
     }

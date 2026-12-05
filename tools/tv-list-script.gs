@@ -7,11 +7,13 @@
  *
  * Set up:
  *  1. Replace the contents of this file in the project with this text and save.
- *  2. In the guest-names script's doGet(e), add this as the very first line inside it:
- *        if (e && e.parameter && e.parameter.action === 'tv') return amadiTvListGet(e);
+ *  2. In the guest-names script's doGet(e), make this the very first line inside it
+ *     (replacing the earlier routing line):
+ *        if (e && e.parameter && (e.parameter.action === 'tv' || e.parameter.action === 'tvroom')) return amadiTvListGet(e);
  *  3. Deploy > Manage deployments > edit (pencil) > Version: New version > Deploy.
  *     (Same link as before.)
  *
+ * A TV asks with action=tvroom&wifi=..&eth=.. to read its room number (changes nothing).
  * A TV sends: action=tv, model, wifi (MAC), eth (MAC), room. If a row already has the
  * same Wi-Fi or wired MAC address, that row is updated (e.g. the TV moved rooms);
  * otherwise a new row is added.
@@ -25,6 +27,18 @@ function amadiTvListGet(e) {
   var mac = function (s) { return String(s || '').trim().toLowerCase(); };
   var wifi = mac(p.wifi), eth = mac(p.eth);
   if (!wifi && !eth) return ContentService.createTextOutput('error: no MAC address');
+  // action=tvroom: only read. Answers "room:<room number>" for this TV's row ("room:" if none).
+  if (p.action === 'tvroom') {
+    var sheet = SpreadsheetApp.openById(AMADI_TVLIST_SHEET_ID).getSheetByName(AMADI_TVLIST_TAB);
+    var all = sheet.getDataRange().getValues();
+    for (var k = 1; k < all.length; k++) {
+      var kw = mac(all[k][1]), kd = mac(all[k][2]);
+      if ((wifi && kw === wifi) || (eth && kd === eth)) {
+        return ContentService.createTextOutput('room:' + String(all[k][3] || '').trim());
+      }
+    }
+    return ContentService.createTextOutput('room:');
+  }
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {

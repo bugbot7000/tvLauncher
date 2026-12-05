@@ -12,6 +12,52 @@ import 'amadi_settings.dart';
 
 class TvList {
   static bool _busy = false;
+  static bool _syncing = false;
+  static String? _wifi, _eth; // read once per launcher start
+
+  static Future<(String, String)> _macs() async {
+    if (_wifi == null && _eth == null) {
+      final n = await AmadiBridge.networkInfo();
+      final w = n['wifiMac'] ?? '', e = n['ethMac'] ?? '';
+      if (w.isNotEmpty || e.isNotEmpty) {
+        _wifi = w;
+        _eth = e;
+      }
+    }
+    return (_wifi ?? '', _eth ?? '');
+  }
+
+  /// After this TV has been added to the TVs tab: if staff changed its room number in the
+  /// tab, take that room number. A blank room in the tab, or no row, changes nothing.
+  /// Returns the new room number, or null when unchanged.
+  static Future<String?> syncRoom(AmadiSettings settings) async {
+    if (_syncing || settings.tvListSent.isEmpty) return null;
+    final url = settings.tvListUrl.trim();
+    if (url.isEmpty) return null;
+    _syncing = true;
+    try {
+      final (wifi, eth) = await _macs();
+      if (wifi.isEmpty && eth.isEmpty) return null;
+      final base = Uri.parse(url);
+      final uri = base.replace(queryParameters: {
+        ...base.queryParameters,
+        'action': 'tvroom', // read only; an older script ignores it (answers without "room:")
+        'wifi': wifi,
+        'eth': eth,
+      });
+      final res = await http.get(uri).timeout(const Duration(seconds: 30));
+      final body = res.body.trim();
+      if (res.statusCode != 200 || !body.startsWith('room:')) return null;
+      final room = body.substring(5).trim();
+      if (room.isEmpty || room == settings.roomNumber.trim()) return null;
+      await settings.setRoomNumber(room);
+      return room;
+    } catch (_) {
+      return null;
+    } finally {
+      _syncing = false;
+    }
+  }
 
   /// Result text for the settings page.
   static String lastResult = '';
