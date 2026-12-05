@@ -27,7 +27,7 @@ public class AmadiKeyService extends AccessibilityService {
         super.onServiceConnected();
         bar = AmadiVolumeBar.attach(this);
         // Restaurant: top right. Quiet hours: just left of the volume bar, in the middle.
-        dinnerCard = AmadiCardView.attach(this, android.view.Gravity.TOP | android.view.Gravity.END, 96, 96);
+        dinnerCard = AmadiCardView.attach(this, android.view.Gravity.TOP | android.view.Gravity.END, 96, 122);
         quietCard = AmadiCardView.attach(this, android.view.Gravity.CENTER_VERTICAL | android.view.Gravity.END, 128, 0);
         instance = this;
     }

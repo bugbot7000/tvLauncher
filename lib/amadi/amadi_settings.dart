@@ -61,7 +61,7 @@ class AmadiSettings extends ChangeNotifier {
 
   /// Quiet hours: the volume can't go above [quietVolume] between [quietStart] and
   /// [quietEnd] (24h). Empty limit = off. Read by the Android side.
-  String get quietVolume => _s('quiet_volume', '20');
+  String get quietVolume => _s('quiet_volume', '10');
   Future<void> setQuietVolume(String v) => _set('quiet_volume', v.trim());
   String get quietStart => _s('quiet_start', '22:00');
   Future<void> setQuietStart(String v) => _set('quiet_start', v.trim());

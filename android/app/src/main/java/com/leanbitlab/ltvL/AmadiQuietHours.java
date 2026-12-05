@@ -60,7 +60,7 @@ public class AmadiQuietHours {
     /** The quiet-hours volume limit right now (capped to the TV's maximum), or -1 if none. */
     static int limitNow(Context c, AudioManager am) {
         try {
-            String lim = pref(c, "amadi_quiet_volume", "20");
+            String lim = pref(c, "amadi_quiet_volume", "10");
             if (lim == null || lim.trim().isEmpty()) return -1;
             int start = minutes(pref(c, "amadi_quiet_start", "22:00"));
             int end = minutes(pref(c, "amadi_quiet_end", "07:00"));
@@ -84,7 +84,7 @@ public class AmadiQuietHours {
     /** Brings the volume down to the limit if it is above it during quiet hours. */
     static void check(final Context c) {
         try {
-            String lim = pref(c, "amadi_quiet_volume", "20");
+            String lim = pref(c, "amadi_quiet_volume", "10");
             if (lim == null || lim.trim().isEmpty()) return; // off
             int limit = Integer.parseInt(lim.trim());
             int start = minutes(pref(c, "amadi_quiet_start", "22:00"));

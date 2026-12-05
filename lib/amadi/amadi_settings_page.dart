@@ -365,8 +365,6 @@ class _AmadiSettingsPageState extends State<AmadiSettingsPage> with WidgetsBindi
             focusColor: Colors.white24,
             onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const AppInstallerPage())),
           ),
-          _row('App list (Google Drive ID)', s.appsManifestId.isEmpty ? 'Not set' : s.appsManifestId,
-              () => _editText('Google Drive ID of amadi-tv-apps.json', s.appsManifestId, s.setAppsManifestId)),
           _section('This TV'),
           _row('Volume at power-on', s.startVolume.isEmpty ? 'Off' : s.startVolume,
               () => _editText('Volume when the TV is turned on (empty = off)', s.startVolume, s.setStartVolume)),
@@ -415,39 +413,13 @@ class _AmadiSettingsPageState extends State<AmadiSettingsPage> with WidgetsBindi
             await TvList.send(s);
             if (mounted) setState(() {});
           }),
-          _row('Sheet link for the TV list', s.tvListUrl.isEmpty ? 'Not set' : s.tvListUrl,
-              () => _editText('Google script web app link', s.tvListUrl, s.setTvListUrl)),
           _row('Open Wi-Fi settings', '', () => _openSystem(() => _channel.openWifiSettings())),
 
           _section('Date and time'),
           _row('Open date and time settings', 'Time is set automatically from the internet when available',
               () => _openSystem(() => _channel.launchActivityFromAction('android.settings.DATE_SETTINGS'))),
 
-          _section('Hotel information on screen'),
-          _row('Breakfast', s.breakfast, () => _editText('Breakfast', s.breakfast, s.setBreakfast)),
-          _row('Housekeeping', s.housekeeping, () => _editText('Housekeeping', s.housekeeping, s.setHousekeeping)),
-          _row('Front desk', s.frontDesk, () => _editText('Front desk', s.frontDesk, s.setFrontDesk)),
-          _row('Restaurant', s.restaurant, () => _editText('Restaurant', s.restaurant, s.setRestaurant)),
-          _row('Guest name clears at (checkout time, 24h)', s.checkoutTime,
-              () => _editText('Checkout time (HH:MM, 24h)', s.checkoutTime, s.setCheckoutTime)),
-
-          _section('Weather'),
-          _row('Location (latitude, longitude)', '${s.weatherLat}, ${s.weatherLon}', () async {
-            await _editText('Latitude, longitude', '${s.weatherLat}, ${s.weatherLon}', (v) async {
-              final parts = v.split(',');
-              if (parts.length == 2) await s.setWeatherLatLon(parts[0], parts[1]);
-            });
-            if (mounted) context.read<WeatherService>().refresh();
-          }),
-
-          _section('Dock apps'),
-          for (final slot in kDockSlots)
-            _row(slot.label, resolveDockApp(slot, apps, s)?.name ?? 'Not installed', () => _pickDockApp(slot)),
-
           _section('System'),
-          _row('Guest sheet ID', s.sheetId, () => _editText('Google Sheet ID', s.sheetId, s.setSheetId)),
-          _row('Guest data link (optional)', s.guestUrl.isEmpty ? 'Not set, reading the sheet directly' : s.guestUrl,
-              () => _editText('Guest data link', s.guestUrl, s.setGuestUrl)),
           _row('Make this the default home screen', '',
               () => _channel.launchActivityFromAction('android.settings.HOME_SETTINGS')),
           _row('Open Android settings', '', () => _openSystem(() => _channel.openSettings())),
