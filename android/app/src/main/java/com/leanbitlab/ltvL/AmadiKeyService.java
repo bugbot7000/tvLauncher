@@ -17,6 +17,8 @@ import android.view.accessibility.AccessibilityEvent;
 
 public class AmadiKeyService extends AccessibilityService {
     static volatile AmadiKeyService instance;
+    /** SystemClock.uptimeMillis() of the last volume press (0 = none yet). */
+    static volatile long lastKeyAt = 0;
     private AmadiVolumeBar bar;
     private AmadiCardView dinnerCard, quietCard;
 
@@ -68,6 +70,7 @@ public class AmadiKeyService extends AccessibilityService {
         if (code != KeyEvent.KEYCODE_VOLUME_UP && code != KeyEvent.KEYCODE_VOLUME_DOWN && code != KeyEvent.KEYCODE_VOLUME_MUTE) {
             return false; // every other button goes on as normal
         }
+        lastKeyAt = android.os.SystemClock.uptimeMillis();
         try {
             if (event.getAction() == KeyEvent.ACTION_DOWN) {
                 AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);

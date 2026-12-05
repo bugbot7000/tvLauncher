@@ -155,7 +155,11 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
   final ValueNotifier<bool> _colonOn = ValueNotifier<bool>(true);
   Timer? _colonTimer;
   // Turn off when idle: time of the last remote button press on the home screen.
-  DateTime _lastInput = DateTime.now();
+  /// Idle time is measured with a clock that never jumps (the TV's wall clock starts at a
+  /// wrong date after power-on and jumps forward once it is online).
+  final Stopwatch _mono = Stopwatch()..start();
+  Duration _lastInputAt = Duration.zero;
+  void _touch() => _lastInputAt = _mono.elapsed;
   Timer? _idleCheck;
   Timer? _offTimer;
   bool _offWarning = false;
@@ -315,7 +319,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     context.read<WeatherService>().refresh();
     Navigator.of(context).popUntil((r) => r.isFirst);
     setState(() => _welcome = true);
-    _lastInput = DateTime.now();
+    _touch();
     _reveal.value = 0;
     _glow.value = 0;
     _startPulse();
@@ -349,7 +353,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
 
   /// Every remote button comes here first, before any tile sees it.
   bool _onAnyKey(KeyEvent event) {
-    _lastInput = DateTime.now();
+    _touch();
     if (_offWarning) {
       _cancelOffWarning();
       return true; // this press only keeps the TV on
@@ -372,17 +376,23 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
 
   /// After the set minutes on the home screen with no button pressed, warn for a
   /// minute, then put the TV in standby. Time spent in other apps doesn't count.
-  void _checkIdle() {
+  Future<void> _checkIdle() async {
     if (!mounted || _offWarning) return;
     if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
-      _lastInput = DateTime.now();
+      _touch();
       return;
     }
     final minutes = int.tryParse(context.read<AmadiSettings>().autoOffMinutes);
     if (minutes == null || minutes <= 0) return;
     final warnSeconds = minutes * 60 - 60;
     final warnAt = Duration(seconds: warnSeconds < 0 ? 0 : warnSeconds);
-    if (DateTime.now().difference(_lastInput) < warnAt) return;
+    // Volume presses go to the remote-volume service, not to us: they count as use too.
+    final sinceVolume = await AmadiBridge.msSinceVolumeKey();
+    if (sinceVolume >= 0 && sinceVolume < (_mono.elapsed - _lastInputAt).inMilliseconds) {
+      _lastInputAt = _mono.elapsed - Duration(milliseconds: sinceVolume);
+    }
+    if (!mounted || _offWarning) return;
+    if (_mono.elapsed - _lastInputAt < warnAt) return;
     setState(() {
       _offWarning = true;
       _offCountdown = 60;
@@ -396,7 +406,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
       if (_offCountdown <= 1) {
         t.cancel();
         setState(() => _offWarning = false);
-        _lastInput = DateTime.now();
+        _touch();
         AmadiBridge.sleepNow();
         return;
       }
@@ -444,7 +454,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     // Back on the home screen (e.g. after closing an app): re-check the guest name.
     if (state == AppLifecycleState.resumed && mounted) {
       settings.setHomeVisible(true);
-      _lastInput = DateTime.now();
+      _touch();
       if (_sharp == null) _loadWall(_wallIndex);
       context.read<GuestService>().refresh();
       context.read<TickerService>().refresh();

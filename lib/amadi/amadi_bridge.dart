@@ -24,6 +24,15 @@ class AmadiBridge {
     }
   }
 
+  /// Milliseconds since the last remote volume press (handled by the volume service), or -1.
+  static Future<int> msSinceVolumeKey() async {
+    try {
+      return await _channel.invokeMethod<int>('msSinceVolumeKey') ?? -1;
+    } catch (_) {
+      return -1;
+    }
+  }
+
   static Future<bool> signOutNow() async {
     try {
       return await _channel.invokeMethod<bool>('signOutNow') ?? false;

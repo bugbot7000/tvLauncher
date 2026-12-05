@@ -65,6 +65,11 @@ public final class AmadiBridge {
                     result.success(m);
                     break;
                 }
+                case "msSinceVolumeKey": {
+                    long at = AmadiKeyService.lastKeyAt;
+                    result.success(at == 0 ? -1 : (int) Math.min(Integer.MAX_VALUE, android.os.SystemClock.uptimeMillis() - at));
+                    break;
+                }
                 case "signOutNow":
                     new Thread(() -> {
                         AmadiDeviceOwner.signOutAll(activity);
