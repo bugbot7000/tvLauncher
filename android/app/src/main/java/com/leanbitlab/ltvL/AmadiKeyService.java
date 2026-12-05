@@ -64,6 +64,31 @@ public class AmadiKeyService extends AccessibilityService {
                 am.isStreamMute(AudioManager.STREAM_MUSIC), limit);
     }
 
+    private final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+    private long downHeldSince = 0;
+    /** Holding volume down: after a short pause, keeps lowering (about 3 s from 100 to 0). */
+    private final Runnable downRepeat = new Runnable() {
+        @Override
+        public void run() {
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return;
+            int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+            // Stop at 0, and never run on for more than 15 s (in case a release is missed).
+            if (cur <= 0 || android.os.SystemClock.uptimeMillis() - downHeldSince > 15000) return;
+            step(am, -2);
+            h.postDelayed(this, 60);
+        }
+    };
+
+    /** Sets the volume [delta] steps from where it is (within 0..max) and shows the bar. */
+    private void step(AudioManager am, int delta) {
+        int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+        int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+        int nv = Math.max(0, Math.min(max, cur + delta));
+        if (nv != cur) am.setStreamVolume(AudioManager.STREAM_MUSIC, nv, ui());
+        showBar(am, AmadiQuietHours.limitNow(this, am));
+    }
+
     @Override
     protected boolean onKeyEvent(KeyEvent event) {
         int code = event.getKeyCode();
@@ -72,27 +97,35 @@ public class AmadiKeyService extends AccessibilityService {
         }
         lastKeyAt = android.os.SystemClock.uptimeMillis();
         try {
-            if (event.getAction() == KeyEvent.ACTION_DOWN) {
-                AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
-                if (am == null) return false;
-                if (code == KeyEvent.KEYCODE_VOLUME_MUTE) {
-                    if (event.getRepeatCount() == 0) {
-                        am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, ui());
-                    }
-                } else if (code == KeyEvent.KEYCODE_VOLUME_UP) {
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return false;
+            boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
+            boolean first = down && event.getRepeatCount() == 0;
+            if (code == KeyEvent.KEYCODE_VOLUME_DOWN) {
+                if (first) {
+                    step(am, -1);
+                    downHeldSince = android.os.SystemClock.uptimeMillis();
+                    h.removeCallbacks(downRepeat);
+                    h.postDelayed(downRepeat, 400);
+                } else if (!down) {
+                    h.removeCallbacks(downRepeat);
+                }
+                // (Repeats from the remote, if any, are covered by the hold above.)
+            } else if (code == KeyEvent.KEYCODE_VOLUME_UP) {
+                if (down) {
                     int limit = AmadiQuietHours.limitNow(this, am);
                     int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
                     if (limit >= 0 && cur >= limit) {
-                        // Quiet hours: stay at the limit; show the bar and the short message.
+                        // Quiet hours: stay at the limit; show the bar and the quiet-hours card.
                         if (cur > limit) am.setStreamVolume(AudioManager.STREAM_MUSIC, limit, ui());
-                        else am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_SAME, ui());
-                        AmadiQuietHours.notifyLimited(this);
+                        showBar(am, limit);
+                        if (first) AmadiQuietHours.notifyLimited(this);
                     } else {
-                        am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, ui());
+                        step(am, +1); // one step per press (or per repeat)
                     }
-                } else {
-                    am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, ui());
                 }
+            } else if (first) {
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, ui());
                 showBar(am, AmadiQuietHours.limitNow(this, am));
             }
             return true; // handled here (both press and release), so apps can't swallow it
