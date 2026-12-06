@@ -26,7 +26,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
-import 'package:qr/qr.dart';
 
 import 'amadi_bridge.dart';
 import 'amadi_settings.dart';
@@ -146,8 +145,6 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
   Timer? _wallTimer;
 
   bool _welcome = true;
-  /// Phone remote: what the QR code on the home screen holds (null = no card).
-  String? _remoteUrl;
   /// Briefly draws every kind of home screen part, invisibly, so the TV prepares its
   /// drawing programs before the first animation (avoids a stutter on first play).
   bool _warm = true;
@@ -193,7 +190,6 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
       final n = DateTime.now();
       if (mounted && n.minute != _now.minute) setState(() => _now = n);
       if (t.tick % 180 == 0 && mounted) _syncRoom(); // every 15 minutes
-      if (t.tick % 12 == 0 && mounted) _loadRemoteUrl(); // every minute (new address or new guest)
     });
     AmadiBridge.onScreenOn(() {
       _showWelcome();
@@ -234,12 +230,6 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
       await TvList.sendIfNeeded(context.read<AmadiSettings>());
       if (mounted) _syncRoom();
     });
-    _loadRemoteUrl();
-  }
-
-  Future<void> _loadRemoteUrl() async {
-    final u = await AmadiBridge.remoteUrl();
-    if (mounted && u != _remoteUrl) setState(() => _remoteUrl = u);
   }
 
   /// Room number changed in the sheet's TVs tab: take it and load that room's guest.
@@ -476,7 +466,6 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
       _touch();
       if (_sharp == null) _loadWall(_wallIndex);
       _syncRoom();
-      _loadRemoteUrl();
       context.read<GuestService>().refresh();
       context.read<TickerService>().refresh();
     }
@@ -592,7 +581,6 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
                       ),
                       if (_welcome || _secs < 0.5) _hint(),
                       Positioned(right: 96, top: 64, child: _wifi(online)),
-                      if (_remoteUrl != null) Positioned(right: 96, top: 150, child: _remoteCard(_remoteUrl!)),
                       Positioned(left: 112, top: 110, child: _clockBlock(weather)),
                       if (settings.roomNumber.isNotEmpty) Positioned(left: 112, top: 440, child: _roomTag(settings.roomNumber)),
                       Positioned(left: 112, top: 612, child: _tip()),
@@ -635,12 +623,6 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
           const Text('Press any button to continue',
               textAlign: TextAlign.center, style: TextStyle(fontSize: 26, color: Color(0x99FFFFFF)))),
     );
-  }
-
-  /// Phone remote: QR code card, top right (slides in with the home screen).
-  Widget _remoteCard(String url) {
-    return _moving(_reveal, () => Matrix4.translationValues(700 * (1 - _seg(_secs, 1.9, 1, _cTip)), 0, 0),
-        _RemoteCard(url: url));
   }
 
   Widget _wifi(bool online) {
@@ -1841,68 +1823,4 @@ class _DotsPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_DotsPainter old) => old.progress != progress || old.count != count || old.current != current;
-}
-
-/// Card with the phone remote's QR code.
-class _RemoteCard extends StatelessWidget {
-  final String url;
-  const _RemoteCard({required this.url});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 440,
-      padding: const EdgeInsets.fromLTRB(32, 32, 32, 30),
-      decoration: BoxDecoration(
-        color: const Color(0xE00E1314),
-        borderRadius: BorderRadius.circular(32),
-        border: Border.all(color: const Color(0xB3F3D9A4), width: 2),
-      ),
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Container(
-          padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20)),
-          child: CustomPaint(size: const Size(236, 236), painter: _QrPainter(url)),
-        ),
-        const SizedBox(height: 24),
-        const Text('Use your phone as the remote',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontFamily: _kSerif, fontSize: 34, height: 1.2, color: Colors.white)),
-        const SizedBox(height: 8),
-        const Text('Point your camera here', style: TextStyle(fontSize: 22, color: _kGold)),
-      ]),
-    );
-  }
-}
-
-class _QrPainter extends CustomPainter {
-  final String data;
-  late final QrImage? _img = _make();
-  _QrPainter(this.data);
-
-  QrImage? _make() {
-    try {
-      return QrImage(QrCode.fromData(data: data, errorCorrectLevel: QrErrorCorrectLevel.M));
-    } catch (_) {
-      return null;
-    }
-  }
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final img = _img;
-    if (img == null) return;
-    final n = img.moduleCount;
-    final s = size.width / n;
-    final path = Path();
-    for (var y = 0; y < n; y++) {
-      for (var x = 0; x < n; x++) {
-        if (img.isDark(y, x)) path.addRect(Rect.fromLTWH(x * s, y * s, s + 0.5, s + 0.5));
-      }
-    }
-    canvas.drawPath(path, Paint()..color = const Color(0xFF0E1517));
-  }
-
-  @override
-  bool shouldRepaint(_QrPainter old) => old.data != data;
 }

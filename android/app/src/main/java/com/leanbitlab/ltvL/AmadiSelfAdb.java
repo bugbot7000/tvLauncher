@@ -113,29 +113,6 @@ public final class AmadiSelfAdb {
         }
     }
 
-    private static final Object KEEP_LOCK = new Object();
-    private static Dadb kept;
-
-    /**
-     * Like shell(), but keeps the ADB connection open between calls (for the phone remote,
-     * where every tap runs a command and opening a new connection each time adds a delay).
-     */
-    public static String shellKeep(Context c, String command) {
-        synchronized (KEEP_LOCK) {
-            for (int attempt = 0; attempt < 2; attempt++) {
-                try {
-                    if (kept == null) kept = Dadb.Companion.create("127.0.0.1", 5555, keys(c.getApplicationContext()));
-                    return kept.shell(command).getAllOutput();
-                } catch (Throwable t) {
-                    Log.w(TAG, "kept shell failed: " + command, t);
-                    try { if (kept != null) kept.close(); } catch (Throwable ignored) {}
-                    kept = null;
-                }
-            }
-            return null;
-        }
-    }
-
     public static void shellAsync(Context c, String command) {
         final Context app = c.getApplicationContext();
         new Thread(() -> shell(app, command)).start();

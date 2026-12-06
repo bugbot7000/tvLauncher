@@ -33,16 +33,6 @@ class AmadiBridge {
     }
   }
 
-  /// Phone remote: the address the TV's QR code holds, or null (no network, or the
-  /// remote service isn't running yet).
-  static Future<String?> remoteUrl() async {
-    try {
-      return await _channel.invokeMethod<String>('remoteUrl');
-    } catch (_) {
-      return null;
-    }
-  }
-
   static Future<bool> signOutNow() async {
     try {
       return await _channel.invokeMethod<bool>('signOutNow') ?? false;
