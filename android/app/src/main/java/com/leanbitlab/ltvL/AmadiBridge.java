@@ -65,15 +65,6 @@ public final class AmadiBridge {
                     result.success(m);
                     break;
                 }
-                case "remoteUrl": {
-                    // Phone remote: what the QR code holds (null when there's no network address).
-                    final android.content.Context app = activity.getApplicationContext();
-                    new Thread(() -> {
-                        String u = AmadiKeyService.instance == null ? null : AmadiRemote.url(app);
-                        activity.runOnUiThread(() -> result.success(u));
-                    }).start();
-                    break;
-                }
                 case "msSinceVolumeKey": {
                     long at = AmadiKeyService.lastKeyAt;
                     result.success(at == 0 ? -1 : (int) Math.min(Integer.MAX_VALUE, android.os.SystemClock.uptimeMillis() - at));

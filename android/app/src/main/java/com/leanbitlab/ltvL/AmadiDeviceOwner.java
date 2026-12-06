@@ -145,8 +145,6 @@ public final class AmadiDeviceOwner {
 
     @SuppressLint("NewApi")
     public static void signOutAll(Context c) {
-        // New guest or checkout: the phone remote's old QR code stops working.
-        try { AmadiRemote.newToken(c); } catch (Throwable ignored) {}
         if (!isOwner(c)) {
             StringBuilder cmd = new StringBuilder();
             for (String p : STREAMING_APPS) {
