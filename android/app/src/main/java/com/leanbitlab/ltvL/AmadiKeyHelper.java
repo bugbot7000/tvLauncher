@@ -11,6 +11,7 @@
  *   "v"            answers the helper version
  *   "q"            quit
  * Quits by itself after 10 minutes with nothing to do, to give the memory back.
+ * Each connection is served on its own thread.
  */
 package com.omeda.arc;
 
@@ -27,12 +28,11 @@ import java.lang.reflect.Method;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
-import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 
 public final class AmadiKeyHelper {
     public static final int PORT = 8091;
-    public static final String VERSION = "1";
+    public static final String VERSION = "2";
     private static final int IDLE_MS = 10 * 60 * 1000;
 
     private static Object inputManager;
@@ -47,16 +47,23 @@ public final class AmadiKeyHelper {
             System.err.println("amadi-keys: no input manager " + t);
             System.exit(1);
         }
-        try (ServerSocket ss = new ServerSocket(PORT, 4, InetAddress.getByName("127.0.0.1"))) {
-            ss.setSoTimeout(IDLE_MS);
+        // Quit after 10 minutes with no presses or connections, to give the memory back.
+        Thread idle = new Thread(() -> {
             while (true) {
-                Socket s;
-                try {
-                    s = ss.accept();
-                } catch (SocketTimeoutException idle) {
-                    return; // nobody used the remote for a while
-                }
-                if (serve(s)) return;
+                try { Thread.sleep(30000); } catch (InterruptedException e) { return; }
+                if (SystemClock.uptimeMillis() - lastActive > IDLE_MS) System.exit(0);
+            }
+        });
+        idle.setDaemon(true);
+        idle.start();
+        try (ServerSocket ss = new ServerSocket(PORT, 8, InetAddress.getByName("127.0.0.1"))) {
+            while (true) {
+                final Socket s = ss.accept();
+                lastActive = SystemClock.uptimeMillis();
+                // Each connection on its own thread, so a stale one never blocks the launcher's.
+                Thread t = new Thread(() -> serve(s));
+                t.setDaemon(true);
+                t.start();
             }
         } catch (Throwable t) {
             System.err.println("amadi-keys: " + t);
@@ -65,8 +72,9 @@ public final class AmadiKeyHelper {
         }
     }
 
-    /** Serves one connection; true = asked to quit. */
-    private static boolean serve(Socket s) {
+    private static volatile long lastActive = SystemClock.uptimeMillis();
+
+    private static void serve(Socket s) {
         try (Socket sock = s) {
             sock.setSoTimeout(IDLE_MS);
             sock.setTcpNoDelay(true);
@@ -75,6 +83,7 @@ public final class AmadiKeyHelper {
             String line;
             while ((line = in.readLine()) != null) {
                 line = line.trim();
+                lastActive = SystemClock.uptimeMillis();
                 if (line.startsWith("k ")) {
                     try {
                         press(Integer.parseInt(line.substring(2).trim()));
@@ -83,16 +92,15 @@ public final class AmadiKeyHelper {
                     out.write((VERSION + "\n").getBytes(StandardCharsets.UTF_8));
                     out.flush();
                 } else if (line.equals("q")) {
-                    return true;
+                    System.exit(0);
                 }
             }
         } catch (Throwable ignored) {
-            // Connection ended (launcher restarted, or idle): wait for the next one.
+            // Connection ended (launcher restarted): the others carry on.
         }
-        return false;
     }
 
-    private static void press(int code) throws Exception {
+    private static synchronized void press(int code) throws Exception {
         long now = SystemClock.uptimeMillis();
         KeyEvent down = new KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0, 0,
                 KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD);

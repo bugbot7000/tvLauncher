@@ -165,9 +165,15 @@ public final class AmadiRemote {
     private static Socket helper;
     private static OutputStream helperOut;
     private static long helperStartedAt;
+    private static long helperLastUse;
 
     private static boolean helperKey(Context c, int code) {
         synchronized (HELPER_LOCK) {
+            // The helper quits after 10 idle minutes; after a long pause reconnect first, so the
+            // first press isn't written into a connection that has already closed.
+            long now = android.os.SystemClock.uptimeMillis();
+            if (helperOut != null && now - helperLastUse > 8 * 60 * 1000L) helperClose();
+            helperLastUse = now;
             for (int attempt = 0; attempt < 2; attempt++) {
                 if (helperOut == null && !helperConnect(c, true)) return false;
                 try {
@@ -207,7 +213,8 @@ public final class AmadiRemote {
         helperStartedAt = now;
         String apk = c.getApplicationInfo().sourceDir;
         String run = "CLASSPATH=" + apk + " app_process /system/bin com.omeda.arc.AmadiKeyHelper";
-        AmadiSelfAdb.shellKeep(c, "(setsid sh -c '" + run + "' || nohup sh -c '" + run + "')"
+        // Any helper still there isn't answering (or is an old one): stop it first.
+        AmadiSelfAdb.shellKeep(c, "pkill -f com.omeda.arc.AmadiKeyHelper; sleep 0.3; (setsid sh -c '" + run + "' || nohup sh -c '" + run + "')"
                 + " </dev/null >/dev/null 2>&1 &");
         for (int i = 0; i < 30; i++) {
             try { Thread.sleep(100); } catch (InterruptedException e) { return false; }
@@ -217,8 +224,8 @@ public final class AmadiRemote {
     }
 
     private static boolean tryHelper() {
+        Socket s = new Socket();
         try {
-            Socket s = new Socket();
             s.connect(new java.net.InetSocketAddress("127.0.0.1", AmadiKeyHelper.PORT), 300);
             s.setTcpNoDelay(true);
             s.setSoTimeout(1500);
@@ -229,15 +236,18 @@ public final class AmadiRemote {
             if (!AmadiKeyHelper.VERSION.equals(v == null ? "" : v.trim())) {
                 // An older helper from before a launcher update: stop it, start the new one.
                 try { o.write("q\n".getBytes(StandardCharsets.UTF_8)); o.flush(); } catch (Throwable ignored) {}
-                s.close();
+                try { s.close(); } catch (Throwable ignored) {}
                 try { Thread.sleep(300); } catch (InterruptedException ignored) {}
+                helperStartedAt = 0; // allow starting the new one straight away
                 return false;
             }
             s.setSoTimeout(0);
             helper = s;
             helperOut = o;
+            helperLastUse = android.os.SystemClock.uptimeMillis();
             return true;
         } catch (Throwable t) {
+            try { s.close(); } catch (Throwable ignored) {}
             return false;
         }
     }
