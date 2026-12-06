@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0e1517">
+<title>Amadi remote</title>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital@0;1&family=Roboto:wght@400;500&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#0e1517;color:#fff;font-family:Roboto,system-ui,sans-serif;overscroll-behavior:none}
+body{-webkit-user-select:none;user-select:none;touch-action:manipulation}
+.bg{position:fixed;inset:0;background:#0e1517 url(/bg.jpg) center/cover;transform:scale(1.3)}
+.veil{position:fixed;inset:0;background:rgba(8,12,13,.74)}
+main{position:relative;min-height:100%;max-width:440px;margin:0 auto;padding:calc(20px + env(safe-area-inset-top)) 22px calc(24px + env(safe-area-inset-bottom));display:flex;flex-direction:column}
+.top{display:flex;justify-content:space-between;align-items:center}
+.room{font-weight:500;font-size:13px;letter-spacing:3px;color:#F3D9A4}
+.hi{margin-top:6px;font:400 30px 'Playfair Display',Georgia,serif}
+.hi i{font-style:italic}
+.st{margin-top:8px;display:flex;align-items:center;gap:8px;font-size:13px;color:rgba(255,255,255,.72)}
+.dot{width:8px;height:8px;border-radius:4px;background:#9FE1CB}
+.dot.off{background:#ffb4a8}
+.glass{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.14)}
+button{font:inherit;color:inherit;cursor:pointer;border:none;background:none;padding:0}
+button:active{transform:scale(.94)}
+.ib{width:44px;height:44px;border-radius:22px;display:flex;align-items:center;justify-content:center;color:#ffb4a8}
+.pad{position:relative;width:min(272px,72vw);aspect-ratio:1;border-radius:50%;margin:30px auto 0}
+.pad .a{position:absolute;width:30%;height:30%;display:flex;align-items:center;justify-content:center;color:#F3D9A4}
+.pad .a:active{transform:none;color:#fff}
+.u{left:35%;top:2%}.d{left:35%;bottom:2%}.l{left:2%;top:35%}.r{right:2%;top:35%}
+.ok{position:absolute;left:28%;top:28%;width:44%;height:44%;border-radius:50%;background:#F3D9A4;color:#121718;font-weight:500;font-size:22px;letter-spacing:1px}
+.row{margin-top:24px;display:flex;justify-content:space-between;padding:0 8px}
+.rb{display:flex;flex-direction:column;align-items:center;gap:8px}
+.rb button{width:64px;height:64px;border-radius:32px;display:flex;align-items:center;justify-content:center;color:#F3D9A4}
+.rb span{font-size:12px;color:rgba(255,255,255,.72);letter-spacing:.5px}
+.vol{margin-top:20px;height:60px;border-radius:30px;display:flex;align-items:center;justify-content:space-between;padding:0 6px}
+.vol button{width:52px;height:52px;border-radius:26px;display:flex;align-items:center;justify-content:center;color:#F3D9A4}
+.vol .m{display:flex;align-items:center;gap:10px}
+.vol .m span:first-child{font-size:12px;letter-spacing:2px;color:rgba(255,255,255,.62)}
+.vol .m b{font-weight:500;font-size:20px;min-width:28px;text-align:center}
+.apps{margin-top:16px;display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.apps button{height:46px;border-radius:23px;font-weight:500;font-size:14px}
+.type{margin-top:16px;height:54px;border-radius:16px;display:none;align-items:center;gap:12px;padding:0 8px 0 16px;color:#F3D9A4}
+.type.on{display:flex}
+.type input{flex:1;min-width:0;background:none;border:none;outline:none;color:#fff;font:400 16px Roboto,system-ui,sans-serif}
+.type input::placeholder{color:rgba(255,255,255,.5)}
+.type button{height:40px;padding:0 14px;border-radius:12px;background:#F3D9A4;color:#121718;font-weight:500;font-size:14px}
+.msg{position:fixed;inset:0;display:none;align-items:center;justify-content:center;padding:32px;text-align:center;background:rgba(8,12,13,.92)}
+.msg.on{display:flex}
+.msg h2{font:400 26px 'Playfair Display',Georgia,serif;margin:0 0 10px}
+.msg p{margin:0;color:rgba(255,255,255,.72);line-height:1.5}
+svg{display:block}
+</style>
+</head>
+<body>
+<div class="bg"></div><div class="veil"></div>
+<main>
+  <div class="top">
+    <span class="room" id="room">ROOM</span>
+    <button class="ib glass" aria-label="Turn TV off" data-k="power"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 11-12.8 0"/></svg></button>
+  </div>
+  <div class="hi" id="hi">Welcome</div>
+  <div class="st"><span class="dot" id="dot"></span><span id="st">Connecting to your TV…</span></div>
+
+  <div class="pad glass">
+    <button class="a u" aria-label="Up" data-k="up" data-rep="1"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg></button>
+    <button class="a d" aria-label="Down" data-k="down" data-rep="1"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>
+    <button class="a l" aria-label="Left" data-k="left" data-rep="1"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></button>
+    <button class="a r" aria-label="Right" data-k="right" data-rep="1"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></button>
+    <button class="ok" data-k="ok">OK</button>
+  </div>
+
+  <div class="row">
+    <div class="rb"><button class="glass" aria-label="Back" data-k="back"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 010 11H11"/></svg></button><span>Back</span></div>
+    <div class="rb"><button class="glass" aria-label="Home" data-k="home"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg></button><span>Home</span></div>
+    <div class="rb"><button class="glass" aria-label="Play or pause" data-k="play"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v16l13-8z"/></svg></button><span>Play</span></div>
+    <div class="rb"><button class="glass" aria-label="Mute" data-k="mute"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4z"/><path d="M22 9l-6 6M16 9l6 6"/></svg></button><span>Mute</span></div>
+  </div>
+
+  <div class="vol glass">
+    <button aria-label="Volume down" data-k="voldown" data-rep="1"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 12h14"/></svg></button>
+    <div class="m"><span>VOLUME</span><b id="vol">–</b></div>
+    <button aria-label="Volume up" data-k="volup" data-rep="1"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+  </div>
+
+  <form class="type glass" id="type" autocomplete="off">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg>
+    <input id="txt" type="text" enterkeyhint="search" placeholder="Type here, it shows on the TV" aria-label="Type on the TV">
+    <button type="submit">Go</button>
+  </form>
+
+  <div class="apps">
+    <button class="glass" data-app="youtube">YouTube</button>
+    <button class="glass" data-app="prime">Prime Video</button>
+    <button class="glass" data-app="hotstar">JioHotstar</button>
+    <button class="glass" data-app="appletv">Apple TV</button>
+  </div>
+</main>
+<div class="msg" id="msg"><div><h2 id="mh"></h2><p id="mp"></p></div></div>
+<script>
+(function(){
+  var tok = (location.pathname.split('/r/')[1] || '').replace(/[^A-Za-z0-9]/g,'');
+  var $ = function(id){ return document.getElementById(id); };
+  var dead = false, typingShown = false, lastSent = null, editing = 0;
+
+  function api(path, body){
+    var u = '/api/' + path + (path.indexOf('?') < 0 ? '?' : '&') + 't=' + encodeURIComponent(tok);
+    return fetch(u, {method: body === undefined ? 'GET' : 'POST', body: body, cache: 'no-store'})
+      .then(function(r){ if (r.status === 403) { expired(); throw 0; } return r.json(); });
+  }
+  function expired(){
+    dead = true;
+    $('mh').textContent = 'This remote has expired';
+    $('mp').textContent = 'Scan the QR code on your TV again to get a new one.';
+    $('msg').classList.add('on');
+  }
+  function buzz(){ if (navigator.vibrate) navigator.vibrate(12); }
+  function cap(s){ return s.toLowerCase().replace(/(^|[\s-])\S/g, function(m){ return m.toUpperCase(); }); }
+
+  function press(k){ if (!dead) { buzz(); api('key?k=' + k, '').then(function(){ if (/vol|mute/.test(k)) setTimeout(poll, 150); }).catch(function(){}); } }
+
+  // Buttons: press on touch-down (feels instant); arrows and volume repeat while held.
+  document.querySelectorAll('[data-k]').forEach(function(b){
+    var t1 = null, t2 = null;
+    function stop(){ clearTimeout(t1); clearInterval(t2); t1 = t2 = null; }
+    b.addEventListener('pointerdown', function(e){
+      e.preventDefault(); press(b.dataset.k);
+      if (b.dataset.rep) t1 = setTimeout(function(){ t2 = setInterval(function(){ press(b.dataset.k); }, 160); }, 450);
+    });
+    ['pointerup','pointerleave','pointercancel'].forEach(function(ev){ b.addEventListener(ev, stop); });
+    b.addEventListener('contextmenu', function(e){ e.preventDefault(); });
+  });
+  document.querySelectorAll('[data-app]').forEach(function(b){
+    b.addEventListener('click', function(){ buzz(); api('app?a=' + b.dataset.app, '').catch(function(){}); });
+  });
+
+  // Typing: only shown while the TV has a text box waiting for typing.
+  var txt = $('txt'), sendT = null;
+  txt.addEventListener('input', function(){
+    editing = Date.now();
+    clearTimeout(sendT);
+    sendT = setTimeout(function(){ lastSent = txt.value; api('text', txt.value).catch(function(){}); }, 200);
+  });
+  $('type').addEventListener('submit', function(e){
+    e.preventDefault(); clearTimeout(sendT);
+    api('text', txt.value).then(function(){ press('enter'); }).catch(function(){});
+    txt.blur();
+  });
+
+  function poll(){
+    if (dead) return;
+    api('state').then(function(s){
+      $('dot').className = 'dot'; $('st').textContent = 'Connected to your TV';
+      $('room').textContent = s.room ? 'ROOM ' + s.room : 'AMADI';
+      var name = (s.name || '').trim();
+      $('hi').innerHTML = '';
+      var h = new Date().getHours();
+      var part = h >= 5 && h < 12 ? 'morning' : h < 17 && h >= 12 ? 'afternoon' : 'evening';
+      $('hi').appendChild(document.createTextNode('Good ' + part + (name ? ', ' : '')));
+      if (name) { var i = document.createElement('i'); i.textContent = cap(name.split(' ')[0]); $('hi').appendChild(i); }
+      $('vol').textContent = s.muted ? 'Off' : s.vol;
+      var f = $('type');
+      if (s.typing) {
+        if (!typingShown) { f.classList.add('on'); typingShown = true; txt.value = s.text || ''; }
+        else if (Date.now() - editing > 2500 && document.activeElement !== txt) txt.value = s.text || '';
+      } else if (typingShown && document.activeElement !== txt) {
+        f.classList.remove('on'); typingShown = false; txt.value = '';
+      }
+    }).catch(function(){
+      if (dead) return;
+      $('dot').className = 'dot off'; $('st').textContent = "Can't reach the TV. Are you on the hotel Wi-Fi?";
+    });
+  }
+  if (!tok) { expired(); return; }
+  poll();
+  setInterval(function(){ if (!document.hidden) poll(); }, 1500);
+  document.addEventListener('visibilitychange', function(){ if (!document.hidden) poll(); });
+})();
+</script>
+</body>
+</html>
