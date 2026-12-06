@@ -44,18 +44,9 @@ public final class AmadiRemote {
     public static final int PORT = 8090;
     private static ServerSocket server;
     private static Thread acceptThread;
-    private static final ExecutorService pool = Executors.newFixedThreadPool(4);
+    private static final ExecutorService pool = Executors.newCachedThreadPool();
     private static final LinkedBlockingQueue<Integer> keys = new LinkedBlockingQueue<>();
     private static Thread keyThread;
-
-    /** The dock's four apps (same packages as the TV dock). */
-    private static final Map<String, String> APPS = new HashMap<>();
-    static {
-        APPS.put("youtube", "com.google.android.youtube.tv");
-        APPS.put("prime", "com.amazon.amazonvideo.livingroom");
-        APPS.put("hotstar", "in.startv.hotstar");
-        APPS.put("appletv", "com.apple.atve.androidtv.appletv");
-    }
 
     private AmadiRemote() {}
 
@@ -146,11 +137,12 @@ public final class AmadiRemote {
         server = null;
     }
 
-    /** Presses queued keys through the TV's own ADB; several waiting keys go in one command. */
+    /** Presses queued keys: through the key helper (instant), else the slower `input` command. */
     private static void keyLoop(Context c) {
         while (true) {
             try {
                 int first = keys.take();
+                if (helperKey(c, first)) continue;
                 StringBuilder cmd = new StringBuilder("input keyevent ").append(first);
                 Integer more;
                 int n = 1;
@@ -167,6 +159,89 @@ public final class AmadiRemote {
         }
     }
 
+    // ---------- key helper (AmadiKeyHelper, runs as the shell user) ----------
+
+    private static final Object HELPER_LOCK = new Object();
+    private static Socket helper;
+    private static OutputStream helperOut;
+    private static long helperStartedAt;
+
+    private static boolean helperKey(Context c, int code) {
+        synchronized (HELPER_LOCK) {
+            for (int attempt = 0; attempt < 2; attempt++) {
+                if (helperOut == null && !helperConnect(c, true)) return false;
+                try {
+                    helperOut.write(("k " + code + "\n").getBytes(StandardCharsets.UTF_8));
+                    helperOut.flush();
+                    return true;
+                } catch (Throwable t) {
+                    helperClose();
+                }
+            }
+            return false;
+        }
+    }
+
+    /** Starts the helper ahead of the first press (a phone just connected). */
+    static void helperWarmUp(final Context c) {
+        pool.execute(() -> {
+            synchronized (HELPER_LOCK) {
+                if (helperOut == null) helperConnect(c, true);
+            }
+        });
+    }
+
+    private static void helperClose() {
+        try { if (helper != null) helper.close(); } catch (Throwable ignored) {}
+        helper = null;
+        helperOut = null;
+    }
+
+    /** Connects to the helper; starts it if it isn't running or is an old version. Holds HELPER_LOCK. */
+    private static boolean helperConnect(Context c, boolean mayStart) {
+        if (tryHelper()) return true;
+        if (!mayStart) return false;
+        // Don't hammer ADB if the helper keeps failing to start.
+        long now = android.os.SystemClock.uptimeMillis();
+        if (now - helperStartedAt < 15000) return false;
+        helperStartedAt = now;
+        String apk = c.getApplicationInfo().sourceDir;
+        String run = "CLASSPATH=" + apk + " app_process /system/bin com.omeda.arc.AmadiKeyHelper";
+        AmadiSelfAdb.shellKeep(c, "(setsid sh -c '" + run + "' || nohup sh -c '" + run + "')"
+                + " </dev/null >/dev/null 2>&1 &");
+        for (int i = 0; i < 30; i++) {
+            try { Thread.sleep(100); } catch (InterruptedException e) { return false; }
+            if (tryHelper()) return true;
+        }
+        return false;
+    }
+
+    private static boolean tryHelper() {
+        try {
+            Socket s = new Socket();
+            s.connect(new java.net.InetSocketAddress("127.0.0.1", AmadiKeyHelper.PORT), 300);
+            s.setTcpNoDelay(true);
+            s.setSoTimeout(1500);
+            OutputStream o = s.getOutputStream();
+            o.write("v\n".getBytes(StandardCharsets.UTF_8));
+            o.flush();
+            String v = readLine(s.getInputStream());
+            if (!AmadiKeyHelper.VERSION.equals(v == null ? "" : v.trim())) {
+                // An older helper from before a launcher update: stop it, start the new one.
+                try { o.write("q\n".getBytes(StandardCharsets.UTF_8)); o.flush(); } catch (Throwable ignored) {}
+                s.close();
+                try { Thread.sleep(300); } catch (InterruptedException ignored) {}
+                return false;
+            }
+            s.setSoTimeout(0);
+            helper = s;
+            helperOut = o;
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     private static void handle(AmadiKeyService svc, Socket s) {
         try (Socket sock = s) {
             sock.setSoTimeout(8000);
@@ -179,12 +254,12 @@ public final class AmadiRemote {
             String target = parts[1];
             int len = 0;
             String h;
+            Map<String, String> headers = new HashMap<>();
             while ((h = readLine(in)) != null && !h.isEmpty()) {
                 int i = h.indexOf(':');
-                if (i > 0 && h.substring(0, i).trim().equalsIgnoreCase("content-length")) {
-                    try { len = Integer.parseInt(h.substring(i + 1).trim()); } catch (Exception ignored) {}
-                }
+                if (i > 0) headers.put(h.substring(0, i).trim().toLowerCase(java.util.Locale.ROOT), h.substring(i + 1).trim());
             }
+            try { len = Integer.parseInt(headers.containsKey("content-length") ? headers.get("content-length") : "0"); } catch (Exception ignored) {}
             byte[] body = new byte[Math.max(0, Math.min(len, 8192))];
             int got = 0;
             while (got < body.length) {
@@ -202,9 +277,139 @@ public final class AmadiRemote {
                     if (e > 0) q.put(dec(kv.substring(0, e)), dec(kv.substring(e + 1)));
                 }
             }
+            if (path.equals("/ws") && "websocket".equalsIgnoreCase(headers.get("upgrade"))) {
+                webSocket(svc, sock, in, headers.get("sec-websocket-key"), q.get("t"));
+                return;
+            }
             route(svc, sock.getOutputStream(), method, path, q, new String(body, 0, got, StandardCharsets.UTF_8));
         } catch (Throwable t) {
             Log.w(TAG, "request failed", t);
+        }
+    }
+
+    // ---------- websocket: one open connection per phone ----------
+    // Taps arrive the moment they're made (no new connection per tap). The TV pushes the
+    // room, name, volume and whether a text box is waiting whenever they change. Both sides
+    // ping every few seconds; the page reconnects by itself if the link drops.
+
+    private static void webSocket(AmadiKeyService svc, Socket sock, InputStream in, String key, String t) {
+        Context c = svc.getApplicationContext();
+        try {
+            OutputStream out = sock.getOutputStream();
+            if (key == null) return;
+            String accept = android.util.Base64.encodeToString(java.security.MessageDigest.getInstance("SHA-1")
+                    .digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").getBytes(StandardCharsets.UTF_8)),
+                    android.util.Base64.NO_WRAP);
+            out.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                    + "Sec-WebSocket-Accept: " + accept + "\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+            out.flush();
+            sock.setTcpNoDelay(true);
+            sock.setSoTimeout(30000); // the page pings every 5 s; 30 s of silence = gone
+            final WsOut w = new WsOut(out);
+            if (t == null || !t.equals(token(c))) {
+                w.text("{\"ok\":false,\"error\":\"expired\"}");
+                w.close();
+                return;
+            }
+            helperWarmUp(c);
+            // State pusher: sends only when something changed (checked twice a second).
+            final boolean[] open = {true};
+            final String tok = t;
+            Thread pusher = new Thread(() -> {
+                String last = null;
+                long lastSent = 0;
+                while (open[0]) {
+                    try {
+                        if (!tok.equals(token(c))) {
+                            w.text("{\"ok\":false,\"error\":\"expired\"}");
+                            w.close();
+                            break;
+                        }
+                        String st = stateJson(svc);
+                        long now = android.os.SystemClock.uptimeMillis();
+                        if (!st.equals(last) || now - lastSent > 10000) {
+                            w.text(st);
+                            last = st;
+                            lastSent = now;
+                        }
+                        Thread.sleep(500);
+                    } catch (Throwable e) {
+                        break;
+                    }
+                }
+            }, "amadi-remote-push");
+            pusher.setDaemon(true);
+            pusher.start();
+            try {
+                while (true) {
+                    int b0 = in.read();
+                    int b1 = in.read();
+                    if (b0 < 0 || b1 < 0) break;
+                    int op = b0 & 0x0f;
+                    long n = b1 & 0x7f;
+                    if (n == 126) n = (in.read() << 8) | in.read();
+                    else if (n == 127) {
+                        n = 0;
+                        for (int i = 0; i < 8; i++) n = (n << 8) | in.read();
+                    }
+                    if (n > 16384) break;
+                    byte[] mask = new byte[4];
+                    if ((b1 & 0x80) != 0) readFully(in, mask);
+                    byte[] data = new byte[(int) n];
+                    readFully(in, data);
+                    if ((b1 & 0x80) != 0) for (int i = 0; i < data.length; i++) data[i] ^= mask[i & 3];
+                    if (op == 8) break;                        // close
+                    if (op == 9) { w.frame(10, data); continue; } // ping -> pong
+                    if (op != 1) continue;                     // only text from here
+                    String msg = new String(data, StandardCharsets.UTF_8);
+                    if (msg.equals("p")) { w.text("p"); continue; }
+                    if (msg.startsWith("k:")) press(svc, msg.substring(2));
+                    else if (msg.startsWith("t:")) setFocusedText(svc, msg.substring(2));
+                }
+            } finally {
+                open[0] = false;
+                w.close();
+            }
+        } catch (Throwable e) {
+            Log.w(TAG, "websocket ended", e);
+        }
+    }
+
+    private static void readFully(InputStream in, byte[] b) throws java.io.IOException {
+        int got = 0;
+        while (got < b.length) {
+            int r = in.read(b, got, b.length - got);
+            if (r < 0) throw new java.io.EOFException();
+            got += r;
+        }
+    }
+
+    /** Writes websocket frames; shared by the reader (pongs) and the state pusher. */
+    private static final class WsOut {
+        private final OutputStream out;
+        private boolean closed;
+        WsOut(OutputStream out) { this.out = out; }
+
+        synchronized void text(String s) throws java.io.IOException {
+            frame(1, s.getBytes(StandardCharsets.UTF_8));
+        }
+
+        synchronized void frame(int op, byte[] d) throws java.io.IOException {
+            if (closed) throw new java.io.IOException("closed");
+            ByteArrayOutputStream b = new ByteArrayOutputStream(d.length + 10);
+            b.write(0x80 | op);
+            if (d.length < 126) b.write(d.length);
+            else { b.write(126); b.write((d.length >> 8) & 0xff); b.write(d.length & 0xff); }
+            b.write(d, 0, d.length);
+            out.write(b.toByteArray());
+            out.flush();
+        }
+
+        synchronized void close() {
+            if (closed) return;
+            try { frame(8, new byte[0]); } catch (Throwable ignored) {}
+            closed = true;
+            try { out.close(); } catch (Throwable ignored) {}
         }
     }
 
@@ -292,20 +497,25 @@ public final class AmadiRemote {
         }
         switch (path) {
             case "/api/state": {
-                AudioManager am = (AudioManager) c.getSystemService(Context.AUDIO_SERVICE);
-                String[] typing = focusedText(svc);
-                json(out, 200, "{\"ok\":true"
-                        + ",\"room\":\"" + esc(pref(c, "room")) + "\""
-                        + ",\"name\":\"" + esc(pref(c, "cached_guest")) + "\""
-                        + ",\"typing\":" + (typing != null)
-                        + ",\"text\":\"" + esc(typing == null ? "" : typing[0]) + "\""
-                        + ",\"vol\":" + (am == null ? 0 : am.getStreamVolume(AudioManager.STREAM_MUSIC))
-                        + ",\"muted\":" + (am != null && am.isStreamMute(AudioManager.STREAM_MUSIC))
-                        + "}");
+                json(out, 200, stateJson(svc));
                 return;
             }
             case "/api/key": {
-                String k = q.get("k");
+                json(out, 200, "{\"ok\":" + press(svc, q.get("k")) + "}");
+                return;
+            }
+            case "/api/text": {
+                boolean ok = setFocusedText(svc, body);
+                json(out, 200, "{\"ok\":" + ok + "}");
+                return;
+            }
+            default:
+                json(out, 404, "{\"ok\":false}");
+        }
+    }
+
+    /** One button from the phone. */
+    private static boolean press(AmadiKeyService svc, String k) {
                 if (k == null) k = "";
                 switch (k) {
                     case "back": svc.remoteGlobal(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK); break;
@@ -321,39 +531,23 @@ public final class AmadiRemote {
                     case "play": keys.offer(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE); break;
                     case "enter": keys.offer(KeyEvent.KEYCODE_ENTER); break;
                     case "power": keys.offer(KeyEvent.KEYCODE_POWER); break;
-                    default: json(out, 200, "{\"ok\":false}"); return;
+                    default: return false;
                 }
-                json(out, 200, "{\"ok\":true}");
-                return;
-            }
-            case "/api/text": {
-                boolean ok = setFocusedText(svc, body);
-                json(out, 200, "{\"ok\":" + ok + "}");
-                return;
-            }
-            case "/api/app": {
-                String pkg = APPS.get(q.get("a") == null ? "" : q.get("a"));
-                boolean ok = pkg != null && open(c, pkg);
-                json(out, 200, "{\"ok\":" + ok + "}");
-                return;
-            }
-            default:
-                json(out, 404, "{\"ok\":false}");
-        }
+                return true;
     }
 
-    private static boolean open(Context c, String pkg) {
-        try {
-            PackageManager pm = c.getPackageManager();
-            Intent i = pm.getLeanbackLaunchIntentForPackage(pkg);
-            if (i == null) i = pm.getLaunchIntentForPackage(pkg);
-            if (i == null) return false;
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            c.startActivity(i);
-            return true;
-        } catch (Throwable t) {
-            return false;
-        }
+    private static String stateJson(AmadiKeyService svc) {
+        Context c = svc.getApplicationContext();
+        AudioManager am = (AudioManager) c.getSystemService(Context.AUDIO_SERVICE);
+        String[] typing = focusedText(svc);
+        return "{\"ok\":true"
+                + ",\"room\":\"" + esc(pref(c, "room")) + "\""
+                + ",\"name\":\"" + esc(pref(c, "cached_guest")) + "\""
+                + ",\"typing\":" + (typing != null)
+                + ",\"text\":\"" + esc(typing == null ? "" : typing[0]) + "\""
+                + ",\"vol\":" + (am == null ? 0 : am.getStreamVolume(AudioManager.STREAM_MUSIC))
+                + ",\"muted\":" + (am != null && am.isStreamMute(AudioManager.STREAM_MUSIC))
+                + "}";
     }
 
     /** The focused text box on the TV and its current text, or null when none is waiting for typing. */

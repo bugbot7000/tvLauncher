@@ -46,6 +46,26 @@ public class AmadiWifiService extends Service {
         return p.getString(key, def);
     }
 
+    @SuppressWarnings("deprecation")
+    private static boolean online(Context c) {
+        try {
+            android.net.ConnectivityManager cm =
+                    (android.net.ConnectivityManager) c.getSystemService(Context.CONNECTIVITY_SERVICE);
+            android.net.NetworkInfo ni = cm == null ? null : cm.getActiveNetworkInfo();
+            return ni != null && ni.isConnected();
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    /** Saves the system log (max ~5 MB per run, last 4 runs kept) while the TV starts offline. */
+    private static void startNetLog(Context c) {
+        String f = "/data/local/tmp/amadi-net-$(date +%m%d-%H%M%S).log";
+        String rec = "logcat -v time -b main -b system -b events -f " + f + " -r 1024 -n 4 & P=$!; sleep 1800; kill $P";
+        AmadiSelfAdb.shellAsync(c, "cd /data/local/tmp && ls -t amadi-net-*.log* 2>/dev/null | tail -n +17 | xargs rm -f 2>/dev/null; "
+                + "(setsid sh -c '" + rec + "' || nohup sh -c '" + rec + "') </dev/null >/dev/null 2>&1 &");
+    }
+
     public static void start(Context c) {
         try {
             Intent i = new Intent(c, AmadiWifiService.class);
@@ -82,6 +102,12 @@ public class AmadiWifiService extends Service {
         // Started at boot: check for a launcher update (after a moment for Wi-Fi to connect).
         new android.os.Handler(android.os.Looper.getMainLooper())
                 .postDelayed(() -> AmadiUpdater.checkAsync(AmadiWifiService.this, true), 45 * 1000L);
+        // Diagnosis: if the TV has no network 40 s after starting, save the TV's system log
+        // for 30 minutes to /data/local/tmp/amadi-net-*.log (read later over ADB). Catches the
+        // "no Wi-Fi networks found / slow power-off" problem that only happens when offline.
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+            if (!online(AmadiWifiService.this)) startNetLog(AmadiWifiService.this);
+        }, 40 * 1000L);
         // CVTE (Onwa) TVs: make sure the TV powers on when mains power returns.
         AmadiCvtePower.applyAsync(this);
         // Quiet hours: every 2 seconds (and on each volume change), keep the volume
