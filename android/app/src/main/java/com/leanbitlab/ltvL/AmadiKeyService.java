@@ -30,11 +30,13 @@ public class AmadiKeyService extends AccessibilityService {
         dinnerCard = AmadiCardView.attach(this, android.view.Gravity.TOP | android.view.Gravity.END, 96, 122);
         quietCard = AmadiCardView.attach(this, android.view.Gravity.CENTER_VERTICAL | android.view.Gravity.END, 128, 0);
         instance = this;
+        AmadiRemote.start(this); // phone remote (QR code on the home screen)
     }
 
     @Override
     public void onDestroy() {
         instance = null;
+        AmadiRemote.stop();
         super.onDestroy();
     }
 
@@ -131,6 +133,54 @@ public class AmadiKeyService extends AccessibilityService {
             return true; // handled here (both press and release), so apps can't swallow it
         } catch (Throwable t) {
             return false; // on any problem, let the TV handle the button the usual way
+        }
+    }
+
+    // ---------- phone remote (AmadiRemote) ----------
+
+    /** Back or Home, pressed for the phone remote. */
+    void remoteGlobal(final int action) {
+        h.post(() -> performGlobalAction(action));
+    }
+
+    /** Volume from the phone: +1 up, -1 down, 0 mute on/off. Same rules as the remote's buttons. */
+    void remoteVolume(final int dir) {
+        lastKeyAt = android.os.SystemClock.uptimeMillis();
+        h.post(() -> {
+            try {
+                AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+                if (am == null) return;
+                if (dir < 0) {
+                    step(am, -1);
+                } else if (dir > 0) {
+                    int limit = AmadiQuietHours.limitNow(this, am);
+                    int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+                    if (limit >= 0 && cur >= limit) {
+                        if (cur > limit) am.setStreamVolume(AudioManager.STREAM_MUSIC, limit, ui());
+                        showBar(am, limit);
+                        AmadiQuietHours.notifyLimited(this);
+                    } else {
+                        step(am, +1);
+                    }
+                } else {
+                    am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, ui());
+                    showBar(am, AmadiQuietHours.limitNow(this, am));
+                }
+            } catch (Throwable ignored) {}
+        });
+    }
+
+    /** The text box on screen that has focus and takes typing, or null. */
+    android.view.accessibility.AccessibilityNodeInfo focusedEditable() {
+        try {
+            android.view.accessibility.AccessibilityNodeInfo root = getRootInActiveWindow();
+            if (root == null) return null;
+            android.view.accessibility.AccessibilityNodeInfo f =
+                    root.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_INPUT);
+            if (f != null && f.isEditable()) return f;
+            return null;
+        } catch (Throwable t) {
+            return null;
         }
     }
 
