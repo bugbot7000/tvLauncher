@@ -16,3 +16,5 @@
 -dontwarn org.junit.**
 -dontwarn org.graalvm.**
 -dontwarn org.opentest4j.**
+## Amadi phone remote: key helper started with app_process by class name
+-keep class com.omeda.arc.AmadiKeyHelper { *; }

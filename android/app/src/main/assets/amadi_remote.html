@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0e1517">
+<title>Amadi staff remote</title>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital@0;1&family=Roboto:wght@400;500&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#0e1517;color:#fff;font-family:Roboto,system-ui,sans-serif;overscroll-behavior:none;overflow:hidden}
+body{-webkit-user-select:none;user-select:none;touch-action:none}
+.bg{position:fixed;inset:0;background:#0e1517 url(/bg.jpg) center/cover;transform:scale(1.3)}
+.veil{position:fixed;inset:0;background:rgba(8,12,13,.74)}
+main{position:fixed;inset:0;max-width:480px;margin:0 auto;padding:calc(18px + env(safe-area-inset-top)) 20px calc(20px + env(safe-area-inset-bottom));display:flex;flex-direction:column}
+.top{display:flex;justify-content:space-between;align-items:center;flex:none}
+.room{font-weight:500;font-size:13px;letter-spacing:3px;color:#F3D9A4}
+.back{display:flex;align-items:center;gap:6px;height:44px;padding:0 14px 0 8px;border-radius:22px;font-size:15px;color:#F3D9A4}
+.pin{position:fixed;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:32px;background:rgba(8,12,13,.96)}
+.pin.on{display:flex}
+.pin h2{font:400 26px 'Playfair Display',Georgia,serif;margin:0}
+.pin p{margin:0;color:rgba(255,255,255,.72);text-align:center;min-height:20px}
+.pin input{width:200px;height:56px;border-radius:16px;text-align:center;font:500 26px Roboto,system-ui,sans-serif;letter-spacing:10px;color:#fff;outline:none;-webkit-user-select:text;user-select:text}
+.pin button{height:50px;width:200px;border-radius:16px;background:#F3D9A4;color:#121718;font-weight:500;font-size:16px}
+.hi{margin-top:4px;font:400 28px 'Playfair Display',Georgia,serif;flex:none}
+.st{margin-top:8px;display:flex;align-items:center;gap:8px;font-size:13px;color:rgba(255,255,255,.72);flex:none}
+.dot{width:8px;height:8px;border-radius:4px;background:#9FE1CB;flex:none}
+.dot.off{background:#ffb4a8}
+.glass{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.14)}
+button{font:inherit;color:inherit;cursor:pointer;border:none;background:none;padding:0;touch-action:none}
+.ib{width:44px;height:44px;border-radius:22px;display:flex;align-items:center;justify-content:center;color:#ffb4a8}
+.pad{margin-top:18px;flex:1;min-height:0;border-radius:28px;display:grid;grid-template-columns:1fr 1.5fr 1fr;grid-template-rows:1fr 1.4fr 1fr;padding:8px;gap:4px}
+.pad .a{display:flex;align-items:center;justify-content:center;color:#F3D9A4;border-radius:20px}
+.pad .a.on{background:rgba(243,217,164,.14)}
+.up{grid-column:1/4;grid-row:1}.dn{grid-column:1/4;grid-row:3}.lf{grid-column:1;grid-row:2}.rt{grid-column:3;grid-row:2}
+.ok{grid-column:2;grid-row:2;border-radius:20px;background:#F3D9A4;color:#121718;font-weight:500;font-size:24px;letter-spacing:1px}
+.ok.on{background:#fff}
+.grid{margin-top:14px;flex:none;display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.big{height:76px;border-radius:22px;display:flex;align-items:center;justify-content:center;gap:12px;font-weight:500;font-size:17px}
+.big svg{color:#F3D9A4}
+.big.on,.ib.on{background:rgba(243,217,164,.18)}
+.vol{margin-top:14px;flex:none;height:68px;border-radius:22px;display:flex;align-items:center;justify-content:space-between;padding:0 8px}
+.vol button{width:56px;height:56px;border-radius:18px;display:flex;align-items:center;justify-content:center;color:#F3D9A4}
+.vol button.on{background:rgba(243,217,164,.18)}
+.vol .m{display:flex;align-items:center;gap:10px}
+.vol .m span{font-size:12px;letter-spacing:2px;color:rgba(255,255,255,.62)}
+.vol .m b{font-weight:500;font-size:20px;min-width:30px;text-align:center}
+.type{margin-top:14px;flex:none;height:54px;border-radius:16px;display:none;align-items:center;gap:12px;padding:0 8px 0 16px;color:#F3D9A4}
+.type.on{display:flex}
+.type input{flex:1;min-width:0;background:none;border:none;outline:none;color:#fff;font:400 16px Roboto,system-ui,sans-serif;-webkit-user-select:text;user-select:text}
+.type input::placeholder{color:rgba(255,255,255,.5)}
+.type button{height:40px;padding:0 14px;border-radius:12px;background:#F3D9A4;color:#121718;font-weight:500;font-size:14px}
+.msg{position:fixed;inset:0;display:none;align-items:center;justify-content:center;padding:32px;text-align:center;background:rgba(8,12,13,.94)}
+.msg.on{display:flex}
+.msg h2{font:400 26px 'Playfair Display',Georgia,serif;margin:0 0 10px}
+.msg p{margin:0;color:rgba(255,255,255,.72);line-height:1.5}
+svg{display:block;pointer-events:none}
+</style>
+</head>
+<body>
+<div class="bg"></div><div class="veil"></div>
+<main>
+  <div class="top">
+    <button class="back" id="all" aria-label="All TVs"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>All TVs</button>
+    <button class="ib glass" aria-label="Turn TV off" data-k="power"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 11-12.8 0"/></svg></button>
+  </div>
+  <div class="hi" id="hi">Room</div>
+  <div class="st"><span class="dot" id="dot"></span><span id="st">Connecting to the TV…</span></div>
+
+  <form class="type glass" id="type" autocomplete="off">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg>
+    <input id="txt" type="text" enterkeyhint="search" placeholder="Type here, it shows on the TV" aria-label="Type on the TV">
+    <button type="submit">Go</button>
+  </form>
+
+  <div class="pad glass">
+    <button class="a up" aria-label="Up" data-k="up" data-rep="1"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg></button>
+    <button class="a lf" aria-label="Left" data-k="left" data-rep="1"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></button>
+    <button class="ok" data-k="ok">OK</button>
+    <button class="a rt" aria-label="Right" data-k="right" data-rep="1"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></button>
+    <button class="a dn" aria-label="Down" data-k="down" data-rep="1"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>
+  </div>
+
+  <div class="grid">
+    <button class="big glass" data-k="back"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 010 11H11"/></svg>Back</button>
+    <button class="big glass" data-k="home"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg>Home</button>
+    <button class="big glass" data-k="play"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v16l13-8z"/></svg>Play</button>
+    <button class="big glass" data-k="mute"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4z"/><path d="M22 9l-6 6M16 9l6 6"/></svg>Mute</button>
+  </div>
+
+  <div class="vol glass">
+    <button aria-label="Volume down" data-k="voldown" data-rep="1"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 12h14"/></svg></button>
+    <div class="m"><span>VOLUME</span><b id="vol">–</b></div>
+    <button aria-label="Volume up" data-k="volup" data-rep="1"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+  </div>
+</main>
+<form class="pin" id="pin" autocomplete="off">
+  <h2>Staff PIN</h2>
+  <p id="pinmsg">Enter the staff PIN to control this TV.</p>
+  <input class="glass" id="pinbox" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="8" aria-label="Staff PIN">
+  <button type="submit">Unlock</button>
+</form>
+<div class="msg" id="msg"><div><h2 id="mh"></h2><p id="mp"></p></div></div>
+<script>
+(function(){
+  // PIN: from the All TVs page (#pin=...), else remembered on this phone for this TV.
+  var tok = '';
+  var hp = /[#&]pin=([0-9]+)/.exec(location.hash);
+  if (hp) { tok = hp[1]; try { localStorage.setItem('amadiPin', tok); } catch(e) {} history.replaceState(null, '', location.pathname); }
+  else { try { tok = localStorage.getItem('amadiPin') || ''; } catch(e) {} }
+  var $ = function(id){ return document.getElementById(id); };
+  var ws = null, dead = false, tries = 0, pingT = null, lastMsg = 0, retryT = null;
+  var typingShown = false, editing = 0;
+
+  function askPin(msg){
+    dead = true; try { if (ws) { ws.onclose = null; ws.close(); } } catch(e) {}
+    $('pinmsg').textContent = msg; $('pin').classList.add('on');
+    setTimeout(function(){ $('pinbox').focus(); }, 50);
+  }
+  $('pin').addEventListener('submit', function(e){
+    e.preventDefault();
+    tok = $('pinbox').value.replace(/[^0-9]/g, ''); $('pinbox').value = '';
+    if (!tok) return;
+    try { localStorage.setItem('amadiPin', tok); } catch(x) {}
+    $('pin').classList.remove('on'); dead = false; tries = 0; connect();
+  });
+  $('all').addEventListener('click', function(){ if (history.length > 1) history.back(); else window.close(); });
+  function status(ok, text){ $('dot').className = ok ? 'dot' : 'dot off'; $('st').textContent = text; }
+  function cap(s){ return s.toLowerCase().replace(/(^|[\s-])\S/g, function(m){ return m.toUpperCase(); }); }
+  function buzz(){ if (navigator.vibrate) navigator.vibrate(10); }
+
+  // One open connection to the TV. Reconnects on its own (fast at first), and right away
+  // when the phone comes back from the lock screen.
+  function connect(){
+    if (dead) return;
+    clearTimeout(retryT);
+    try { if (ws) { ws.onclose = null; ws.close(); } } catch(e) {}
+    var s = new WebSocket('ws://' + location.host + '/ws?pin=' + encodeURIComponent(tok));
+    ws = s;
+    s.onopen = function(){ tries = 0; lastMsg = Date.now(); status(true, 'Connected to the TV'); };
+    s.onmessage = function(e){
+      lastMsg = Date.now();
+      if (e.data === 'p') return;
+      var m; try { m = JSON.parse(e.data); } catch(x) { return; }
+      if (m.error === 'wrong') { askPin('Wrong PIN. Try again.'); return; }
+      if (m.error === 'locked') { askPin('Too many wrong tries. Wait 10 minutes.'); return; }
+      if (m.ok) show(m);
+    };
+    s.onclose = function(){
+      if (ws !== s || dead) return;
+      status(false, 'Reconnecting to the TV…');
+      var wait = [150, 400, 800, 1500, 2500][Math.min(tries, 4)];
+      tries++;
+      retryT = setTimeout(connect, wait);
+      if (tries > 6) status(false, "Can't reach this TV. Is it on, and are you on the hotel Wi-Fi?");
+    };
+    s.onerror = function(){};
+  }
+  function send(msg){
+    if (dead) return;
+    if (ws && ws.readyState === 1) { ws.send(msg); return; }
+    // Not connected this instant: send over a normal request instead, and reconnect.
+    if (msg.indexOf('k:') === 0) fetch('/api/key?k=' + msg.slice(2) + '&pin=' + tok, {method:'POST', body:''}).catch(function(){});
+    else if (msg.indexOf('t:') === 0) fetch('/api/text?pin=' + tok, {method:'POST', body: msg.slice(2)}).catch(function(){});
+    connect();
+  }
+  // Keep-alive: ping every 5 s; if nothing came back for 12 s, reconnect.
+  setInterval(function(){
+    if (dead || document.hidden) return;
+    if (ws && ws.readyState === 1) {
+      ws.send('p');
+      if (Date.now() - lastMsg > 12000) { status(false, 'Reconnecting to the TV…'); connect(); }
+    }
+  }, 5000);
+  document.addEventListener('visibilitychange', function(){
+    if (!document.hidden && (!ws || ws.readyState > 1 || Date.now() - lastMsg > 6000)) { tries = 0; connect(); }
+  });
+  window.addEventListener('pageshow', function(){ if (!ws || ws.readyState > 1) connect(); });
+  window.addEventListener('online', function(){ tries = 0; connect(); });
+
+  function show(s){
+    $('hi').textContent = s.room ? 'Room ' + s.room : 'Room not set';
+    document.title = (s.room ? 'Room ' + s.room : 'TV') + ' remote';
+    $('vol').textContent = s.muted ? 'Off' : s.vol;
+    var f = $('type'), txt = $('txt');
+    if (s.typing) {
+      if (!typingShown) { f.classList.add('on'); typingShown = true; txt.value = s.text || ''; }
+      else if (Date.now() - editing > 2500 && document.activeElement !== txt) txt.value = s.text || '';
+    } else if (typingShown && document.activeElement !== txt) {
+      f.classList.remove('on'); typingShown = false; txt.value = '';
+    }
+  }
+
+  // Buttons act on touch-down; arrows and volume repeat while held.
+  document.querySelectorAll('[data-k]').forEach(function(b){
+    var t1 = null, t2 = null;
+    function stop(){ clearTimeout(t1); clearInterval(t2); t1 = t2 = null; b.classList.remove('on'); }
+    b.addEventListener('pointerdown', function(e){
+      e.preventDefault();
+      try { b.setPointerCapture(e.pointerId); } catch(x) {}
+      b.classList.add('on'); buzz(); send('k:' + b.dataset.k);
+      if (b.dataset.rep) t1 = setTimeout(function(){ t2 = setInterval(function(){ send('k:' + b.dataset.k); }, 120); }, 400);
+    });
+    ['pointerup','pointercancel','lostpointercapture'].forEach(function(ev){ b.addEventListener(ev, stop); });
+    b.addEventListener('contextmenu', function(e){ e.preventDefault(); });
+  });
+
+  // Typing: shown only while the TV has a text box waiting for typing.
+  var txt = $('txt'), sendT = null;
+  txt.addEventListener('input', function(){
+    editing = Date.now(); clearTimeout(sendT);
+    sendT = setTimeout(function(){ send('t:' + txt.value); }, 120);
+  });
+  $('type').addEventListener('submit', function(e){
+    e.preventDefault(); clearTimeout(sendT);
+    send('t:' + txt.value); setTimeout(function(){ send('k:enter'); }, 150);
+    txt.blur();
+  });
+
+  if (!tok) askPin('Enter the staff PIN to control this TV.'); else connect();
+})();
+</script>
+</body>
+</html>

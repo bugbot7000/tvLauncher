@@ -190,6 +190,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
       final n = DateTime.now();
       if (mounted && n.minute != _now.minute) setState(() => _now = n);
       if (t.tick % 180 == 0 && mounted) _syncRoom(); // every 15 minutes
+      if (t.tick % 12 == 0 && mounted) _reportNetwork(); // every minute (sends only on change)
     });
     AmadiBridge.onScreenOn(() {
       _showWelcome();
@@ -237,6 +238,15 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     final settings = context.read<AmadiSettings>();
     final room = await TvList.syncRoom(settings);
     if (room != null && mounted) context.read<GuestService>().refresh();
+    _reportNetwork();
+  }
+
+  /// Staff tools: room number readable over ADB (find-tvs) and this TV's address in the
+  /// sheet (staff "All TVs" page). Both do nothing when nothing changed.
+  void _reportNetwork() {
+    final settings = context.read<AmadiSettings>();
+    AmadiBridge.publishRoom(settings.roomNumber);
+    TvList.reportIp(settings);
   }
 
   // ------------------------------------------------------------------ photos

@@ -33,6 +33,23 @@ class AmadiBridge {
     }
   }
 
+  /// This TV's address on the hotel network (cheap; no shell commands), or ''.
+  static Future<String> localIp() async {
+    try {
+      return await _channel.invokeMethod<String>('localIp') ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  /// Copies the room number into Android's settings (global "amadi_room") so tools on the
+  /// Mac (find-tvs) can read it over ADB. Does nothing if it's already there.
+  static Future<void> publishRoom(String room) async {
+    try {
+      await _channel.invokeMethod('publishRoom', {'room': room});
+    } catch (_) {}
+  }
+
   static Future<bool> signOutNow() async {
     try {
       return await _channel.invokeMethod<bool>('signOutNow') ?? false;

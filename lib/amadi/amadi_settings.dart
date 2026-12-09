@@ -61,6 +61,11 @@ class AmadiSettings extends ChangeNotifier {
 
   /// Quiet hours: the volume can't go above [quietVolume] between [quietStart] and
   /// [quietEnd] (24h). Empty limit = off. Read by the Android side.
+  /// Staff remote (All TVs page on staff phones): PIN needed before a phone can control
+  /// this TV. Read by the Android side (AmadiRemote).
+  String get staffPin => _s('staff_pin', '2580');
+  Future<void> setStaffPin(String v) => _set('staff_pin', v.replaceAll(RegExp(r'[^0-9]'), ''));
+
   String get quietVolume => _s('quiet_volume', '10');
   Future<void> setQuietVolume(String v) => _set('quiet_volume', v.trim());
   String get quietStart => _s('quiet_start', '22:00');

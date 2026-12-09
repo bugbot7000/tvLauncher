@@ -368,6 +368,8 @@ class _AmadiSettingsPageState extends State<AmadiSettingsPage> with WidgetsBindi
           _section('This TV'),
           _row('Volume at power-on', s.startVolume.isEmpty ? 'Off' : s.startVolume,
               () => _editText('Volume when the TV is turned on (empty = off)', s.startVolume, s.setStartVolume)),
+          _row('Staff remote PIN', s.staffPin.isEmpty ? '2580' : s.staffPin,
+              () => _editText('Staff remote PIN (digits; staff phones need it to control this TV)', s.staffPin, s.setStaffPin)),
           _row('Quiet hours volume limit', s.quietVolume.isEmpty ? 'Off' : s.quietVolume,
               () => _editText('Highest volume during quiet hours (empty = off)', s.quietVolume, s.setQuietVolume)),
           _row('Quiet hours start (24h)', s.quietStart,

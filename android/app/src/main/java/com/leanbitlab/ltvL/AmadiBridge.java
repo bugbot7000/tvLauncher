@@ -65,6 +65,23 @@ public final class AmadiBridge {
                     result.success(m);
                     break;
                 }
+                case "localIp": {
+                    String ip = AmadiRemote.ip();
+                    result.success(ip == null ? "" : ip);
+                    break;
+                }
+                case "publishRoom": {
+                    // For the Mac's find-tvs list: Settings.Global "amadi_room" (readable over ADB).
+                    String room = call.argument("room");
+                    room = room == null ? "" : room.replaceAll("[^A-Za-z0-9 _.-]", "").trim();
+                    android.content.Context app = activity.getApplicationContext();
+                    String now = android.provider.Settings.Global.getString(app.getContentResolver(), "amadi_room");
+                    if (!room.isEmpty() && !room.equals(now)) {
+                        AmadiSelfAdb.shellAsync(app, "settings put global amadi_room '" + room + "'");
+                    }
+                    result.success(null);
+                    break;
+                }
                 case "msSinceVolumeKey": {
                     long at = AmadiKeyService.lastKeyAt;
                     result.success(at == 0 ? -1 : (int) Math.min(Integer.MAX_VALUE, android.os.SystemClock.uptimeMillis() - at));

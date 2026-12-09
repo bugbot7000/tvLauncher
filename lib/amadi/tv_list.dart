@@ -59,6 +59,47 @@ class TvList {
     }
   }
 
+  // ---------- staff remote: where this TV is on the network ----------
+  static bool _reporting = false;
+  static String _lastIp = '', _lastRoom = '';
+  static DateTime? _lastIpSent;
+
+  /// Tells the sheet this TV's current network address (for the staff "All TVs" page),
+  /// when it changed, when the room changed, or every 6 hours. Cheap to call often.
+  static Future<void> reportIp(AmadiSettings settings) async {
+    if (_reporting) return;
+    final url = settings.tvListUrl.trim();
+    if (url.isEmpty) return;
+    final ip = await AmadiBridge.localIp();
+    if (ip.isEmpty) return;
+    final room = settings.roomNumber.trim();
+    final due = _lastIpSent == null || DateTime.now().difference(_lastIpSent!) > const Duration(hours: 6);
+    if (ip == _lastIp && room == _lastRoom && !due) return;
+    _reporting = true;
+    try {
+      final (wifi, eth) = await _macs();
+      if (wifi.isEmpty && eth.isEmpty) return;
+      final base = Uri.parse(url);
+      final uri = base.replace(queryParameters: {
+        ...base.queryParameters,
+        'action': 'tvip',
+        'wifi': wifi,
+        'eth': eth,
+        'ip': ip,
+        'room': room,
+      });
+      final res = await http.get(uri).timeout(const Duration(seconds: 30));
+      if (res.statusCode == 200 && res.body.trim().startsWith('ok')) {
+        _lastIp = ip;
+        _lastRoom = room;
+        _lastIpSent = DateTime.now();
+      }
+    } catch (_) {
+    } finally {
+      _reporting = false;
+    }
+  }
+
   /// Result text for the settings page.
   static String lastResult = '';
 
