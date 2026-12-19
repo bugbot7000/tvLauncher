@@ -6,11 +6,26 @@ import 'package:flutter/services.dart';
 class AmadiBridge {
   static const _channel = MethodChannel('amadi/bridge');
 
-  static void onScreenOn(void Function() handler) {
+  static void Function()? _screenOn;
+  static void Function()? _roomChanged;
+
+  static void _listen() {
     _channel.setMethodCallHandler((call) async {
-      if (call.method == 'screenOn') handler();
+      if (call.method == 'screenOn') _screenOn?.call();
+      if (call.method == 'roomChanged') _roomChanged?.call();
       return null;
     });
+  }
+
+  static void onScreenOn(void Function() handler) {
+    _screenOn = handler;
+    _listen();
+  }
+
+  /// The room number was set from the Mac over ADB (find-tvs / set-room).
+  static void onRoomChanged(void Function() handler) {
+    _roomChanged = handler;
+    _listen();
   }
 
   static Future<Map<String, dynamic>> ownerStatus() async {

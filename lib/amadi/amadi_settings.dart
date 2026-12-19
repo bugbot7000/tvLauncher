@@ -100,6 +100,17 @@ class AmadiSettings extends ChangeNotifier {
     if (v.trim().isNotEmpty) await AmadiBridge.setDeviceName('${v.trim()} TV');
   }
 
+  /// Set by the Mac's set-room command: send the new room to the TVs tab before the
+  /// sheet check runs, so the sheet doesn't put the old room back.
+  bool get roomPushPending => _s('room_push', '') == '1';
+  Future<void> clearRoomPush() => _prefs.setString('amadi_room_push', '');
+
+  /// Re-reads values the Android side wrote while the launcher was running.
+  Future<void> reloadFromDisk() async {
+    await _prefs.reload();
+    notifyListeners();
+  }
+
   String get sheetId => _s('sheet_id', kDefaultSheetId);
   Future<void> setSheetId(String v) => _set('sheet_id', v.trim());
 

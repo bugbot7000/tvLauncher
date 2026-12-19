@@ -25,12 +25,15 @@ public final class AmadiBridge {
     private static final String CHANNEL = "amadi/bridge";
     private static BroadcastReceiver screenReceiver;
     private static WifiManager.WifiLock wifiLock;
+    /** The running launcher's channel, so a room number set from the Mac shows up at once. */
+    private static volatile MethodChannel liveChannel;
 
     private AmadiBridge() {}
 
     @SuppressLint({"UnspecifiedRegisterReceiverFlag", "WrongConstant"})
     public static void attach(Activity activity, BinaryMessenger messenger) {
         MethodChannel channel = new MethodChannel(messenger, CHANNEL);
+        liveChannel = channel;
         new Thread(() -> AmadiDeviceOwner.onWake(activity.getApplicationContext())).start();
         channel.setMethodCallHandler((call, result) -> {
             switch (call.method) {
@@ -259,6 +262,13 @@ public final class AmadiBridge {
         } else {
             activity.getApplicationContext().registerReceiver(screenReceiver, filter);
         }
+    }
+
+    /** Called (on the main thread) after the setup receiver saved a new room number. */
+    static void roomChangedFromAdb() {
+        MethodChannel c = liveChannel;
+        if (c == null) return; // launcher not running: it picks the room up when it starts
+        try { c.invokeMethod("roomChanged", null); } catch (Exception ignored) {}
     }
 
     /** SSID the TV is on now, read through the TV's own ADB (apps can't see it without location access). */

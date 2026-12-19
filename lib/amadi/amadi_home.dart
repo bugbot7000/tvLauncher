@@ -195,6 +195,11 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     AmadiBridge.onScreenOn(() {
       _showWelcome();
     });
+    AmadiBridge.onRoomChanged(() async {
+      if (!mounted) return;
+      await context.read<AmadiSettings>().reloadFromDisk();
+      if (mounted) await _pushRoomFromMac();
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final alreadyShown = await AmadiBridge.welcomeAlreadyShownThisBoot();
       if (!mounted) return;
@@ -227,6 +232,9 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
       if (!mounted) return;
       final room = context.read<AmadiSettings>().roomNumber;
       if (room.isNotEmpty) AmadiBridge.setDeviceName('$room TV');
+      // Room set from the Mac while the launcher was off: send it to the TVs tab first.
+      if (context.read<AmadiSettings>().roomPushPending) await _pushRoomFromMac();
+      if (!mounted) return;
       // Once per TV: add its model, MAC addresses and room to the sheet's TVs tab.
       await TvList.sendIfNeeded(context.read<AmadiSettings>());
       if (mounted) _syncRoom();
@@ -236,9 +244,39 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
   /// Room number changed in the sheet's TVs tab: take it and load that room's guest.
   Future<void> _syncRoom() async {
     final settings = context.read<AmadiSettings>();
+    if (settings.roomPushPending) {
+      // The Mac set a room that the sheet doesn't have yet: retry sending it, never read.
+      await _pushRoomFromMac();
+      return;
+    }
     final room = await TvList.syncRoom(settings);
     if (room != null && mounted) context.read<GuestService>().refresh();
     _reportNetwork();
+  }
+
+  bool _pushingRoom = false;
+
+  /// The room number was set from the Mac (find-tvs / set-room): rename the TV, show the
+  /// new room and its guest, and write it to the sheet's TVs tab (row found by MAC).
+  Future<void> _pushRoomFromMac() async {
+    if (_pushingRoom) return;
+    _pushingRoom = true;
+    try {
+      final settings = context.read<AmadiSettings>();
+      final room = settings.roomNumber.trim();
+      if (room.isEmpty) {
+        await settings.clearRoomPush();
+        return;
+      }
+      await settings.setRoomNumber(room); // also renames the TV, e.g. "212 TV"
+      if (!mounted) return;
+      context.read<GuestService>().refresh();
+      AmadiBridge.publishRoom(room);
+      if (await TvList.send(settings)) await settings.clearRoomPush();
+      if (mounted) TvList.reportIp(settings);
+    } finally {
+      _pushingRoom = false;
+    }
   }
 
   /// Staff tools: room number readable over ADB (find-tvs) and this TV's address in the
