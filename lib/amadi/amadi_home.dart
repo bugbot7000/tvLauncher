@@ -563,7 +563,9 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
   Widget build(BuildContext context) {
     final guest = context.watch<GuestService>().guest;
     final settings = context.watch<AmadiSettings>();
-    final online = context.watch<NetworkService>().hasInternetAccess;
+    final network = context.watch<NetworkService>();
+    final online = network.hasInternetAccess;
+    final wired = network.networkType == NetworkType.Wired;
     final weather = context.watch<WeatherService>();
     final h = _now.hour;
     // Morning 5 AM to noon, afternoon to 5 PM, evening the rest (also after midnight).
@@ -628,7 +630,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
                         ),
                       ),
                       if (_welcome || _secs < 0.5) _hint(),
-                      Positioned(right: 96, top: 64, child: _wifi(online)),
+                      Positioned(right: 96, top: 64, child: _wifi(online, wired)),
                       Positioned(left: 112, top: 110, child: _clockBlock(weather)),
                       if (settings.roomNumber.isNotEmpty) Positioned(left: 112, top: 440, child: _roomTag(settings.roomNumber)),
                       Positioned(left: 112, top: 612, child: _tip()),
@@ -673,11 +675,11 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     );
   }
 
-  Widget _wifi(bool online) {
+  Widget _wifi(bool online, bool wired) {
     return RepaintBoundary(
       child: CustomPaint(
         size: const Size(34, 34),
-        painter: _WifiPainter(repaint: _reveal, reveal: _reveal, online: online),
+        painter: _WifiPainter(repaint: _reveal, reveal: _reveal, online: online, wired: wired),
       ),
     );
   }
@@ -1058,11 +1060,13 @@ class _GreetingPainter extends CustomPainter {
       old.dear != dear || old.greeting != greeting || old.name != name || old.welcome != welcome;
 }
 
-/// Wi-Fi symbol whose arcs pop in one after another (crossed out when offline).
+/// Wi-Fi symbol whose arcs pop in one after another (crossed out when offline). On a
+/// network cable it is the ethernet symbol instead.
 class _WifiPainter extends CustomPainter {
   final Animation<double> reveal;
   final bool online;
-  _WifiPainter({required Listenable repaint, required this.reveal, required this.online}) : super(repaint: repaint);
+  final bool wired;
+  _WifiPainter({required Listenable repaint, required this.reveal, required this.online, required this.wired}) : super(repaint: repaint);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -1085,6 +1089,25 @@ class _WifiPainter extends CustomPainter {
       canvas.restore();
     }
 
+    if (wired) {
+      RRect box(double x, double y) => RRect.fromRectAndRadius(Rect.fromLTWH(x, y, 6, 5.5), const Radius.circular(1));
+      pop(1.7, const Offset(12, 5), () => canvas.drawRRect(box(9, 2.5), paint));
+      pop(1.8, const Offset(12, 8), () {
+        canvas.drawLine(const Offset(12, 8), const Offset(12, 12), paint);
+        canvas.drawPath(
+            Path()
+              ..moveTo(5.5, 16)
+              ..lineTo(5.5, 12)
+              ..lineTo(18.5, 12)
+              ..lineTo(18.5, 16),
+            paint);
+      });
+      pop(1.9, const Offset(5.5, 19), () => canvas.drawRRect(box(2.5, 16), paint));
+      pop(2.0, const Offset(18.5, 19), () => canvas.drawRRect(box(15.5, 16), paint));
+      if (!online && s > 2.2) canvas.drawLine(const Offset(3, 3), const Offset(21, 21), paint..color = Colors.white);
+      return;
+    }
+
     pop(1.7, const Offset(12, 20.5), () => canvas.drawCircle(const Offset(12, 19.5), 1, paint..style = PaintingStyle.fill));
     paint.style = PaintingStyle.stroke;
     pop(1.8, const Offset(12, 16), () => canvas.drawPath(_arc(8.5, 16, 15.5), paint));
@@ -1102,7 +1125,7 @@ class _WifiPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_WifiPainter old) => old.online != online;
+  bool shouldRepaint(_WifiPainter old) => old.online != online || old.wired != wired;
 }
 
 // ==================================================================== dock

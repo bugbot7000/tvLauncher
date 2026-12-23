@@ -36,7 +36,20 @@ const String kDefaultSheetId = '1907vOmNeuiRroHDYzcmXfz-iiv_MSmO4xDxoeSG57Q8';
 
 class AmadiSettings extends ChangeNotifier {
   final SharedPreferences _prefs;
-  AmadiSettings(this._prefs);
+  AmadiSettings(this._prefs) {
+    _resetHiddenOnce();
+  }
+
+  /// Volume at power-on, restaurant reminder and idle turn-off are no longer shown in
+  /// Hotel settings. Values staff saved earlier are cleared once, so every TV uses the
+  /// defaults below. (Quiet hours times and zoom keep whatever the TV already has.)
+  Future<void> _resetHiddenOnce() async {
+    if (_prefs.getBool('amadi_hidden_defaults_v1') ?? false) return;
+    for (final key in const ['start_volume', 'dinner_time', 'auto_off_minutes']) {
+      await _prefs.remove('amadi_$key');
+    }
+    await _prefs.setBool('amadi_hidden_defaults_v1', true);
+  }
 
   String _s(String key, String def) => _prefs.getString('amadi_$key') ?? def;
   Future<void> _set(String key, String value) async {
@@ -91,7 +104,7 @@ class AmadiSettings extends ChangeNotifier {
   Future<void> setHomeVisible(bool v) => _prefs.setBool('amadi_home_visible', v);
 
   /// Minutes the home screen may sit untouched before the TV goes to standby. Empty = off.
-  String get autoOffMinutes => _s('auto_off_minutes', '60');
+  String get autoOffMinutes => _s('auto_off_minutes', '120');
   Future<void> setAutoOffMinutes(String v) => _set('auto_off_minutes', v.trim());
 
   String get roomNumber => _s('room', '');

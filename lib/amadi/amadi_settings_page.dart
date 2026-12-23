@@ -365,34 +365,13 @@ class _AmadiSettingsPageState extends State<AmadiSettingsPage> with WidgetsBindi
             focusColor: Colors.white24,
             onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const AppInstallerPage())),
           ),
+          // Not shown to staff: volume at power-on, quiet hours times, restaurant reminder, idle
+          // turn-off and display zoom. Their values are in AmadiSettings.
           _section('This TV'),
-          _row('Volume at power-on', s.startVolume.isEmpty ? 'Off' : s.startVolume,
-              () => _editText('Volume when the TV is turned on (empty = off)', s.startVolume, s.setStartVolume)),
           _row('Staff remote PIN', s.staffPin.isEmpty ? '2580' : s.staffPin,
               () => _editText('Staff remote PIN (digits; staff phones need it to control this TV)', s.staffPin, s.setStaffPin)),
           _row('Quiet hours volume limit', s.quietVolume.isEmpty ? 'Off' : s.quietVolume,
               () => _editText('Highest volume during quiet hours (empty = off)', s.quietVolume, s.setQuietVolume)),
-          _row('Quiet hours start (24h)', s.quietStart,
-              () => _editText('Quiet hours start (HH:MM, 24h)', s.quietStart, s.setQuietStart)),
-          _row('Quiet hours end (24h)', s.quietEnd,
-              () => _editText('Quiet hours end (HH:MM, 24h)', s.quietEnd, s.setQuietEnd)),
-          _row('Restaurant reminder (24h)', s.dinnerTime.isEmpty ? 'Off' : s.dinnerTime,
-              () => _editText('"Kitchen closes in 15 minutes" message time (HH:MM, 24h; empty = off)', s.dinnerTime,
-                  s.setDinnerTime)),
-          _row(
-              'Turn off when idle',
-              s.autoOffMinutes.isEmpty
-                  ? 'Off'
-                  : 'After ${s.autoOffMinutes} minutes on the home screen with no button pressed',
-              () => _editText('Minutes on the home screen before the TV turns off (empty = never)', s.autoOffMinutes,
-                  s.setAutoOffMinutes,
-                  keyboard: TextInputType.number)),
-          _row('Display zoom', '${(s.uiZoom * 100).round()}%', () {
-            // Cycle 100 -> 115 -> 130 -> 145 -> 100 for low-resolution panels.
-            const steps = [1.0, 1.15, 1.3, 1.45];
-            final i = steps.indexWhere((v) => (v - s.uiZoom).abs() < 0.01);
-            s.setUiZoom(steps[(i + 1) % steps.length]);
-          }),
           _row('Room number', s.roomNumber.isEmpty ? 'Not set' : s.roomNumber,
               () => _editText('Room number (also sets the TV name, e.g. 212 TV)', s.roomNumber, s.setRoomNumber)),
           _row(
@@ -422,8 +401,6 @@ class _AmadiSettingsPageState extends State<AmadiSettingsPage> with WidgetsBindi
               () => _openSystem(() => _channel.launchActivityFromAction('android.settings.DATE_SETTINGS'))),
 
           _section('System'),
-          _row('Make this the default home screen', '',
-              () => _channel.launchActivityFromAction('android.settings.HOME_SETTINGS')),
           _row('Open Android settings', '', () => _openSystem(() => _channel.openSettings())),
           // "Remove device owner" is deliberately not offered here: removing it can only be done over ADB.
           _section('Updates'),
