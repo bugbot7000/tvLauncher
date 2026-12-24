@@ -206,6 +206,15 @@ class AmadiBridge {
     }
   }
 
+  /// Free storage for the launcher's files, or null when unknown.
+  static Future<int?> freeBytes() async {
+    try {
+      return await _channel.invokeMethod<int>('freeBytes');
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Puts the TV into standby (like pressing the power button).
   static Future<void> sleepNow() async {
     try {

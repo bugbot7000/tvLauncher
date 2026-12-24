@@ -24,6 +24,8 @@ import 'amadi_settings.dart';
 import 'amadi_settings_page.dart';
 import 'app_installer_page.dart';
 import 'guest_service.dart';
+import 'promo_poster.dart';
+import 'promo_service.dart';
 import 'tv_list.dart';
 import 'weather_service.dart';
 import 'wifi_password.dart';
@@ -81,9 +83,20 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
   ClockWords? _clockWords;
   InfoWords? _infoWords;
   double _sheetScale = 0;
+  ScenePlace _place = ScenePlace.normal;
   bool _baking = false;
 
-  // Which app is selected, and how far each tile has grown (0..1).
+  // The promos on the right; with none, the home screen is in the middle.
+  List<Promo> _promos = const [];
+  late final AnimationController _homeFade;
+  final GlobalKey<PromoPosterState> _poster = GlobalKey();
+  final FocusNode _posterFocus = FocusNode(debugLabel: 'amadi-promo');
+  bool _posterFull = false;
+
+  /// False while an app is in front.
+  bool _front = true;
+
+  // Which app is selected (-1: the promo), and how far each tile has grown (0..1).
   late final AnimationController _select;
   int _selected = 0;
   List<double> _from = const [1, 0, 0, 0];
@@ -125,10 +138,10 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
       });
     _select = AnimationController(vsync: this, animationBehavior: AnimationBehavior.preserve, duration: const Duration(milliseconds: 260), value: 1);
     _wallFade = AnimationController(vsync: this, animationBehavior: AnimationBehavior.preserve, duration: const Duration(milliseconds: 2000), value: 1);
+    _homeFade = AnimationController(vsync: this, animationBehavior: AnimationBehavior.preserve, duration: const Duration(milliseconds: 300), value: 1);
     HardwareKeyboard.instance.addHandler(_onAnyKey);
     _idleCheck = Timer.periodic(const Duration(seconds: 20), (_) => _checkIdle());
     _loadWall(0);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _makeDock());
     _wallTimer = Timer.periodic(_kWallpaperInterval, (_) => _nextWall());
     _clock = Timer.periodic(const Duration(seconds: 5), (t) {
       final n = DateTime.now();
@@ -302,22 +315,13 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     return math.max(size.width / kStageW, size.height / kStageH).clamp(.5, 2.0);
   }
 
-  Future<void> _makeDock() async {
+  Future<DockSheet> _makeDock(double k, ScenePlace place) async {
     final art = <ui.Image>[];
     try {
       for (final slot in kDockSlots) {
         art.add(await _decodeAsset(_kDockArt[slot.id]!));
       }
-      if (!mounted) return;
-      final dock = await DockSheet.make(art, _pixelScale);
-      if (!mounted) {
-        dock.dispose();
-        return;
-      }
-      setState(() {
-        _dock?.dispose();
-        _dock = dock;
-      });
+      return await DockSheet.make(art, k, place);
     } finally {
       for (final img in art) {
         img.dispose();
@@ -326,22 +330,28 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
   }
 
   /// Redraws the word pictures when what they say has changed. Never during the
-  /// animation: it would stutter.
-  Future<void> _updateWords(GreetingWords greeting, ClockWords clock, InfoWords info) async {
+  /// animation: it would stutter. The first promo, or the end of the last one, moves
+  /// everything: then the home screen fades to its new layout.
+  Future<void> _updateWords(GreetingWords greeting, ClockWords clock, InfoWords info, ScenePlace place) async {
     if (!mounted || _baking || _reveal.isAnimating) return;
-    final k = _pixelScale, all = k != _sheetScale;
+    final k = _pixelScale, moves = place != _place, all = moves || k != _sheetScale;
     final newGreeting = all || greeting != _greetingWords, newClock = all || clock != _clockWords;
     final newInfo = all || info != _infoWords;
-    if (!newGreeting && !newClock && !newInfo) return;
+    final newDock = all || _dock == null;
+    if (!newGreeting && !newClock && !newInfo && !newDock) return;
     _baking = true;
     try {
-      final g = newGreeting ? await GreetingSheet.make(greeting, k) : null;
-      final c = newClock ? await ClockSheet.make(clock, k) : null;
-      final n = newInfo ? await InfoSheet.make(info, k) : null;
+      final g = newGreeting ? await GreetingSheet.make(greeting, k, place) : null;
+      final c = newClock ? await ClockSheet.make(clock, k, place) : null;
+      final n = newInfo ? await InfoSheet.make(info, k, place) : null;
+      final d = newDock ? await _makeDock(k, place) : null;
+      final fade = moves && _dock != null && _reveal.value > 0;
+      if (fade && mounted) await _homeFade.reverse();
       if (!mounted) {
         g?.dispose();
         c?.dispose();
         n?.dispose();
+        d?.dispose();
         return;
       }
       setState(() {
@@ -364,8 +374,19 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
           // Pressed while this was being drawn: carry on from the same moment.
           if (_reveal.isAnimating) _reveal.forward(from: (at / _sceneLength).clamp(0.0, 1.0));
         }
+        if (d != null) {
+          _dock?.dispose();
+          _dock = d;
+        }
         _sheetScale = k;
+        _place = place;
+        if (moves && place == ScenePlace.normal) {
+          _posterFull = false;
+          // The promo under focus is gone.
+          if (!_welcome && _selected < 0) _firstTileFocus.requestFocus();
+        }
       });
+      if (fade) _homeFade.forward();
     } finally {
       _baking = false;
     }
@@ -378,6 +399,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     Navigator.of(context).popUntil((r) => r.isFirst);
     setState(() {
       _welcome = true;
+      _posterFull = false;
       _now = DateTime.now();
     });
     _touch();
@@ -474,6 +496,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     // While an app (YouTube etc.) is in front, give its memory back: these TVs have little RAM.
     if (state == AppLifecycleState.paused) {
       _cancelOffWarning();
+      _front = false;
       settings.setHomeVisible(false);
       PaintingBinding.instance.imageCache.clear();
       PaintingBinding.instance.imageCache.clearLiveImages();
@@ -482,10 +505,12 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     // Back on the home screen (e.g. after closing an app): re-check the guest name.
     if (state == AppLifecycleState.resumed && mounted) {
       settings.setHomeVisible(true);
+      setState(() => _front = true);
       _touch();
       if (_sharp == null) _loadWall(_wallIndex);
       _syncRoom();
       context.read<GuestService>().refresh();
+      context.read<PromoService>().refreshSoon();
     }
   }
 
@@ -500,6 +525,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     _reveal.dispose();
     _wallFade.dispose();
     _select.dispose();
+    _homeFade.dispose();
     _greeting?.dispose();
     _clockSheet?.dispose();
     _info?.dispose();
@@ -508,6 +534,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
       im?.dispose();
     }
     _rootFocus.dispose();
+    _posterFocus.dispose();
     for (final n in _tileFocus) {
       n.dispose();
     }
@@ -516,6 +543,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
 
   // ------------------------------------------------------------------ build
 
+  /// An app of the dock, or -1 for the promo.
   void _onTileFocused(int i) {
     if (_selected == i) return;
     _from = _weights();
@@ -525,10 +553,12 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
 
   static const _kSelectCurve = Bez(.3, 1.35, .5, 1);
 
+  double _grown(int i) => i < _from.length ? _from[i] : 0;
+
   /// How far each tile has grown: 1 = selected.
   List<double> _weights() {
     final p = _kSelectCurve(_select.value);
-    return [for (var i = 0; i < _slots.length; i++) math.max(0, _from[i] + ((i == _selected ? 1 : 0) - _from[i]) * p)];
+    return [for (var i = 0; i < _slots.length; i++) math.max(0, _grown(i) + ((i == _selected ? 1 : 0) - _grown(i)) * p)];
   }
 
   /// The dock slots shown now (positions in [kDockSlots]).
@@ -555,12 +585,17 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
         half: h < 12 ? 'AM' : 'PM',
         date: '${DateFormat('EEEE, d MMMM').format(_now)}${temp == null ? '' : '  ·  $temp°C'}',
         room: settings.roomNumber);
+    final promos = context.watch<PromoService>().current;
+    final place = promos.isEmpty ? ScenePlace.normal : ScenePlace.besidePromo;
     final infoWords = InfoWords(
         network: 'Amadi_Guest',
         password: wifiPassword(name) ?? 'your first name + 1234',
         desk: digits(settings.frontDesk, '99'),
         restaurant: digits(settings.restaurant, '77'));
-    WidgetsBinding.instance.addPostFrameCallback((_) => _updateWords(greetingWords, clockWords, infoWords));
+    WidgetsBinding.instance.addPostFrameCallback((_) => _updateWords(greetingWords, clockWords, infoWords, place));
+    // Kept until the poster has faded away.
+    if (promos.isNotEmpty) _promos = promos;
+    final besidePromo = _place == ScenePlace.besidePromo;
     _slots = settings.youtubeOnly ? const [0] : const [0, 1, 2, 3];
     if (_selected >= _slots.length) {
       _selected = 0;
@@ -570,6 +605,9 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     }
     return PopScope(
       canPop: false,
+      onPopInvokedWithResult: (_, __) {
+        if (_posterFull) setState(() => _posterFull = false);
+      },
       child: Focus(
         focusNode: _rootFocus,
         autofocus: true,
@@ -612,39 +650,62 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
                         ),
                       ),
                       Positioned.fill(
-                        child: RepaintBoundary(
-                          child: CustomPaint(
-                            painter: SceneTextPainter(repaint: _reveal, seconds: () => _secs, greeting: _greeting, clock: _clockSheet),
+                        child: FadeTransition(
+                          opacity: _homeFade,
+                          child: Stack(children: [
+                          Positioned.fill(
+                            child: RepaintBoundary(
+                              child: CustomPaint(
+                                painter: SceneTextPainter(repaint: _reveal, seconds: () => _secs, greeting: _greeting, clock: _clockSheet),
+                              ),
+                            ),
                           ),
-                        ),
-                      ),
-                      Positioned.fill(
-                        child: RepaintBoundary(
-                          child: CustomPaint(
-                            painter: SceneInfoPainter(
-                                repaint: _reveal,
-                                seconds: () => _secs,
-                                info: _info),
+                          Positioned.fill(
+                            child: RepaintBoundary(
+                              child: CustomPaint(
+                                painter: SceneInfoPainter(
+                                    repaint: _reveal,
+                                    seconds: () => _secs,
+                                    info: _info),
+                              ),
+                            ),
                           ),
-                        ),
-                      ),
-                      Positioned(
-                        right: 96,
-                        top: 62,
-                        width: 40,
-                        height: 40,
-                        child: RepaintBoundary(child: CustomPaint(painter: SceneNetworkPainter(wired: wired, online: online))),
-                      ),
-                      Positioned.fill(
-                        child: RepaintBoundary(
-                          child: CustomPaint(
-                            painter: SceneDockPainter(
-                                repaint: Listenable.merge([_reveal, _select]),
-                                seconds: () => _secs,
-                                weights: _weights,
-                                dock: _dock,
-                                slots: _slots),
+                          Positioned(
+                            // Out of the promo's way.
+                            left: besidePromo ? 80 : kStageW - 96 - 40,
+                            top: 62,
+                            width: 40,
+                            height: 40,
+                            child: RepaintBoundary(child: CustomPaint(painter: SceneNetworkPainter(wired: wired, online: online))),
                           ),
+                          Positioned.fill(
+                            child: RepaintBoundary(
+                              child: CustomPaint(
+                                painter: SceneDockPainter(
+                                    repaint: Listenable.merge([_reveal, _select]),
+                                    seconds: () => _secs,
+                                    weights: _weights,
+                                    dock: _dock,
+                                    slots: _slots),
+                              ),
+                            ),
+                          ),
+                            if (besidePromo && _promos.isNotEmpty)
+                              Positioned.fill(
+                                child: RepaintBoundary(
+                                  child: PromoPoster(
+                                    key: _poster,
+                                    promos: _promos,
+                                    active: !_welcome && _front && !_offWarning && (ModalRoute.isCurrentOf(context) ?? true),
+                                    selected: _posterSelected,
+                                    full: _posterFull,
+                                    reveal: _reveal,
+                                    seconds: () => _secs,
+                                    onTap: _togglePoster,
+                                  ),
+                                ),
+                              ),
+                          ]),
                         ),
                       ),
                       Positioned.fill(child: IgnorePointer(ignoring: _welcome, child: _dockButtons(settings))),
@@ -663,8 +724,18 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
   /// The invisible, focusable part of the dock: the tiles themselves are painted.
   Widget _dockButtons(AmadiSettings settings) {
     final apps = context.watch<AppsService>().applications;
-    final places = DockSheet.layout([for (var i = 0; i < _slots.length; i++) i == 0 ? 1 : 0]);
+    final places = DockSheet.layout([for (var i = 0; i < _slots.length; i++) i == 0 ? 1 : 0], place: _place);
     return Stack(children: [
+      if (_place == ScenePlace.besidePromo)
+        Focus(
+          focusNode: _posterFocus,
+          onFocusChange: (f) {
+            if (f) _onTileFocused(-1);
+            setState(() => _posterSelected = f);
+          },
+          onKeyEvent: (_, event) => _onPosterKey(event),
+          child: const SizedBox(),
+        ),
       for (var i = 0; i < _slots.length; i++)
         Positioned.fromRect(
           rect: places[i],
@@ -688,7 +759,11 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     if (event is KeyUpEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
     if (key == LogicalKeyboardKey.arrowRight) {
-      if (i < _slots.length - 1) _tileFocus[i + 1].requestFocus();
+      if (i < _slots.length - 1) {
+        _tileFocus[i + 1].requestFocus();
+      } else if (_place == ScenePlace.besidePromo) {
+        _posterFocus.requestFocus();
+      }
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowLeft) {
@@ -698,13 +773,37 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     // Nothing else on screen takes focus.
     if (key == LogicalKeyboardKey.arrowUp || key == LogicalKeyboardKey.arrowDown) return KeyEventResult.handled;
     if (event is KeyDownEvent &&
-        (key == LogicalKeyboardKey.select ||
-            key == LogicalKeyboardKey.enter ||
-            key == LogicalKeyboardKey.numpadEnter ||
-            key == LogicalKeyboardKey.gameButtonA)) {
+        _okKeys.contains(key)) {
       _open(kDockSlots[_slots[i]], apps, settings);
       return KeyEventResult.handled;
     }
+    return KeyEventResult.ignored;
+  }
+
+  static final _okKeys = {LogicalKeyboardKey.select, LogicalKeyboardKey.enter, LogicalKeyboardKey.numpadEnter, LogicalKeyboardKey.gameButtonA};
+  static final _backKeys = {LogicalKeyboardKey.goBack, LogicalKeyboardKey.escape, LogicalKeyboardKey.browserBack};
+
+  /// The promo: left goes back to the apps, OK shows it on the full screen.
+  bool _posterSelected = false;
+
+  void _togglePoster() => setState(() => _posterFull = !_posterFull);
+
+  KeyEventResult _onPosterKey(KeyEvent event) {
+    final key = event.logicalKey;
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    if (event is KeyDownEvent && (_okKeys.contains(key) || (_posterFull && _backKeys.contains(key)))) {
+      _togglePoster();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowLeft || key == LogicalKeyboardKey.arrowRight) {
+      if (_posterFull) {
+        _poster.currentState?.step(key == LogicalKeyboardKey.arrowRight ? 1 : -1);
+      } else if (key == LogicalKeyboardKey.arrowLeft) {
+        _tileFocus[_slots.length - 1].requestFocus();
+      }
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowUp || key == LogicalKeyboardKey.arrowDown) return KeyEventResult.handled;
     return KeyEventResult.ignored;
   }
 

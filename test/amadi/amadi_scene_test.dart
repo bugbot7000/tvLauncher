@@ -31,11 +31,11 @@ class _Scene {
   final ui.Image sharp, blur;
   _Scene(this.greeting, this.clock, this.info, this.dock, this.sharp, this.blur);
 
-  static Future<_Scene> make(String name, {int wall = 1}) async => _Scene(
-        await GreetingSheet.make(GreetingWords(name: name, part: 'evening'), 1),
-        await ClockSheet.make(const ClockWords(time: '7:42', half: 'PM', date: 'Thursday, 24 December  ·  27°C', room: '204'), 1),
-        await InfoSheet.make(InfoWords(network: 'Amadi_Guest', password: wifiPassword(name) ?? 'your first name + 1234', desk: '99', restaurant: '77'), 1),
-        await DockSheet.make([for (final a in ['youtube', 'prime', 'jiohotstar', 'appletv']) await _decode('assets/dock/$a.png')], 1),
+  static Future<_Scene> make(String name, {int wall = 1, ScenePlace place = ScenePlace.normal}) async => _Scene(
+        await GreetingSheet.make(GreetingWords(name: name, part: 'evening'), 1, place),
+        await ClockSheet.make(const ClockWords(time: '7:42', half: 'PM', date: 'Thursday, 24 December  ·  27°C', room: '204'), 1, place),
+        await InfoSheet.make(InfoWords(network: 'Amadi_Guest', password: wifiPassword(name) ?? 'your first name + 1234', desk: '99', restaurant: '77'), 1, place),
+        await DockSheet.make([for (final a in ['youtube', 'prime', 'jiohotstar', 'appletv']) await _decode('assets/dock/$a.png')], 1, place),
         await _decode('assets/home/Wall_$wall.jpg'),
         await _decode('assets/home/Wall_${wall}_blur.jpg'),
       );
@@ -95,13 +95,28 @@ void main() {
     });
   });
 
+  testWidgets('beside a promo, everything stays left of the poster', (tester) async {
+    await tester.runAsync(() async {
+      for (final name in ['Maya', 'Venkatanarasimharajuvaripeta', '']) {
+        final scene = await _Scene.make(name, place: ScenePlace.besidePromo);
+        final img = await scene.frame(9, photo: false);
+        await _save(img, 'promo-${name.isEmpty ? 'empty' : name}');
+        expect(await _inked(img, 0, 40), isFalse, reason: '"$name" left');
+        expect(await _inked(img, 1285, 1700), isFalse, reason: '"$name" right');
+      }
+    });
+  });
+
   test('gaps between the apps are equal, whichever is selected', () {
-    for (var sel = 0; sel < 4; sel++) {
-      final r = DockSheet.layout([for (var i = 0; i < 4; i++) i == sel ? 1 : 0]);
-      for (var i = 0; i < 3; i++) {
-        // The outline of the selected app counts as part of it.
-        final left = r[i].right + (i == sel ? DockSheet.ringGap : 0), right = r[i + 1].left - (i + 1 == sel ? DockSheet.ringGap : 0);
-        expect(right - left, DockSheet.gap);
+    for (final place in [ScenePlace.normal, ScenePlace.besidePromo]) {
+      for (var sel = 0; sel < 4; sel++) {
+        final r = DockSheet.layout([for (var i = 0; i < 4; i++) i == sel ? 1 : 0], place: place);
+        for (var i = 0; i < 3; i++) {
+          // The outline of the selected app counts as part of it.
+          final ring = DockSheet.ringGap * place.dockSize;
+          final left = r[i].right + (i == sel ? ring : 0), right = r[i + 1].left - (i + 1 == sel ? ring : 0);
+          expect(right - left, closeTo(DockSheet.gap * place.dockSize, .001));
+        }
       }
     }
   });
@@ -109,7 +124,7 @@ void main() {
   testWidgets('frames of the animation', (tester) async {
     await tester.runAsync(() async {
       final scene = await _Scene.make('Maya');
-      for (final f in [0, 6, 9, 12, 14, 16, 18, 20, 23, 27, 32, 48, 60, 100]) {
+      for (final f in [0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 34, 40, 44, 48, 52, 60, 100]) {
         await _save(await scene.frame(f * .05), 'f${'$f'.padLeft(2, '0')}');
       }
       for (var w = 1; w <= 8; w++) {

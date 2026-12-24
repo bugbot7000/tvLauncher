@@ -5,6 +5,8 @@ import 'package:flauncher/amadi/amadi_home.dart';
 import 'package:flauncher/amadi/amadi_scene.dart';
 import 'package:flauncher/amadi/amadi_settings.dart';
 import 'package:flauncher/amadi/guest_service.dart';
+import 'package:flauncher/amadi/promo_poster.dart';
+import 'package:flauncher/amadi/promo_service.dart';
 import 'package:flauncher/amadi/weather_service.dart';
 import 'package:flauncher/providers/apps_service.dart';
 import 'package:flauncher/providers/network_service.dart';
@@ -32,6 +34,21 @@ class _Network extends ChangeNotifier implements NetworkService {
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
+
+class _Promos extends ChangeNotifier implements PromoService {
+  @override
+  List<Promo> current = const [];
+  void set(List<Promo> v) {
+    current = v;
+    notifyListeners();
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+Promo _promo(String id, File picture, String title, String line) =>
+    Promo(id: id, video: false, size: 1, title: title, line: line, start: 0, end: null, file: picture, small: picture);
 
 Future<void> _font(String family, List<String> files) async {
   final loader = FontLoader(family);
@@ -64,7 +81,7 @@ void main() {
       SharedPreferences.setMockInitialValues(
           {'amadi_room': '204', 'amadi_cached_guest': name, 'amadi_cached_guest_room': '204'});
       final settings = AmadiSettings(await SharedPreferences.getInstance());
-      final apps = MockAppsService(), network = _Network();
+      final apps = MockAppsService(), network = _Network(), promos = _Promos();
       when(apps.applications).thenReturn([]);
 
       // Pictures are decoded outside the test clock.
@@ -84,6 +101,7 @@ void main() {
           ChangeNotifierProvider(create: (_) => WeatherService(settings)),
           ChangeNotifierProvider<AppsService>.value(value: apps),
           ChangeNotifierProvider<NetworkService>.value(value: network),
+          ChangeNotifierProvider<PromoService>.value(value: promos),
         ],
         child: MaterialApp(
             debugShowCheckedModeBanner: false,
@@ -118,14 +136,75 @@ void main() {
       expect(tester.takeException(), isNull);
 
       // With AMADI_FRAMES=<folder>, the screen is also saved there as a picture.
-      final dir = Platform.environment['AMADI_FRAMES'];
-      if (dir != null) {
+      Future<void> save(String what) async {
+        final dir = Platform.environment['AMADI_FRAMES'];
+        if (dir == null) return;
         await tester.runAsync(() async {
           final img = await (key.currentContext!.findRenderObject()! as RenderRepaintBoundary).toImage();
           final png = await img.toByteData(format: ui.ImageByteFormat.png);
-          File('$dir/home-${name.split(' ').first}.png').writeAsBytesSync(png!.buffer.asUint8List());
+          File('$dir/home-${name.split(' ').first}-$what.png').writeAsBytesSync(png!.buffer.asUint8List());
         });
       }
+
+      // The message at the bottom goes away.
+      await tester.pump(const Duration(seconds: 5));
+      await settle(10);
+      await save('normal');
+
+      // Two promos start: the poster comes, everything else moves left.
+      final folder = Directory.systemTemp.createTempSync('poster');
+      addTearDown(() => folder.deleteSync(recursive: true));
+      final tall = File('${folder.path}/tall'), wide = File('${folder.path}/wide');
+      await tester.runAsync(() async {
+        for (final (file, w, h) in [(tall, 540, 960), (wide, 960, 540)]) {
+          final rec = ui.PictureRecorder();
+          Canvas(rec)
+            ..drawColor(const Color(0xFF2A6F78), BlendMode.src)
+            ..drawCircle(Offset(w / 2, h / 2), 200, Paint()..color = const Color(0xFFE8A04C));
+          final png = await (await rec.endRecording().toImage(w, h)).toByteData(format: ui.ImageByteFormat.png);
+          await file.writeAsBytes(png!.buffer.asUint8List());
+        }
+      });
+      final one = _promo('1', tall, 'Seafood night on the beach', 'Tonight, 7 pm'), two = _promo('2', wide, '', '');
+      promos.set([one, two]);
+      await settle(25);
+      expect(find.text('Seafood night on the beach'), findsOneWidget);
+      expect(_painter<SceneDockPainter>(tester).dock!.place, ScenePlace.besidePromo);
+      await save('promo');
+      // Right past the last app, OK: full screen. OK again: back.
+      for (var i = 0; i < 3; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await settle(3);
+      }
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'amadi-promo');
+      PromoPoster poster() => tester.widget<PromoPoster>(find.byType(PromoPoster));
+      await save('selected');
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await settle(6);
+      expect(poster().full, isTrue);
+      await save('full');
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await settle(10);
+      await save('full-second');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle(6);
+      expect(poster().full, isFalse);
+      await save('second');
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await settle(3);
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'amadi-dock-3');
+
+      // The last promo ends while it is on the full screen: the normal home screen again.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await settle(6);
+      promos.set(const []);
+      await settle(25);
+      expect(find.byType(PromoPoster), findsNothing);
+      expect(_painter<SceneDockPainter>(tester).dock!.place, ScenePlace.normal);
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'amadi-dock-0');
+      expect(tester.hasRunningAnimations, isFalse);
+      expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
       await tester.pump(const Duration(minutes: 1));
     });

@@ -85,6 +85,9 @@ public final class AmadiBridge {
                     result.success(null);
                     break;
                 }
+                case "freeBytes":
+                    result.success(new android.os.StatFs(activity.getFilesDir().getPath()).getAvailableBytes());
+                    break;
                 case "msSinceVolumeKey": {
                     long at = AmadiKeyService.lastKeyAt;
                     result.success(at == 0 ? -1 : (int) Math.min(Integer.MAX_VALUE, android.os.SystemClock.uptimeMillis() - at));
