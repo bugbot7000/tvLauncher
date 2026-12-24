@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flauncher/amadi/amadi_home.dart';
+import 'package:flauncher/amadi/amadi_scene.dart';
 import 'package:flauncher/amadi/amadi_settings.dart';
 import 'package:flauncher/amadi/guest_service.dart';
 import 'package:flauncher/amadi/weather_service.dart';
@@ -20,8 +21,14 @@ import '../mocks.mocks.dart';
 class _Network extends ChangeNotifier implements NetworkService {
   @override
   bool get hasInternetAccess => true;
+  NetworkType type = NetworkType.Wifi;
   @override
-  NetworkType get networkType => NetworkType.Wifi;
+  NetworkType get networkType => type;
+  void plugIn() {
+    type = NetworkType.Wired;
+    notifyListeners();
+  }
+
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
@@ -34,6 +41,9 @@ Future<void> _font(String family, List<String> files) async {
   await loader.load();
 }
 
+T _painter<T extends CustomPainter>(WidgetTester tester) =>
+    tester.widgetList<CustomPaint>(find.byType(CustomPaint)).map((w) => w.painter).whereType<T>().single;
+
 void main() {
   setUpAll(() async {
     const f = 'assets/fonts';
@@ -44,13 +54,8 @@ void main() {
     if (icons.existsSync()) await _font('MaterialIcons', [icons.path]);
   });
 
-  for (final (name, password) in [
-    ('Maya', 'maya1234'),
-    ('Raj', 'raj12345'),
-    ('Venkatanarasimharajuvaripeta', 'venkatanarasimharajuvaripeta1234'),
-    ('', 'your first name + 1234'),
-  ]) {
-    testWidgets('home screen shows Wi-Fi, password and phone numbers for "$name"', (tester) async {
+  for (final name in ['Maya', '']) {
+    testWidgets('welcome, any button, home screen, for "$name"', (tester) async {
       tester.view.physicalSize = const Size(1920, 1080);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -59,7 +64,7 @@ void main() {
       SharedPreferences.setMockInitialValues(
           {'amadi_room': '204', 'amadi_cached_guest': name, 'amadi_cached_guest_room': '204'});
       final settings = AmadiSettings(await SharedPreferences.getInstance());
-      final apps = MockAppsService();
+      final apps = MockAppsService(), network = _Network();
       when(apps.applications).thenReturn([]);
 
       // Pictures are decoded outside the test clock.
@@ -70,6 +75,7 @@ void main() {
         }
       }
 
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       final key = GlobalKey();
       await tester.pumpWidget(MultiProvider(
         providers: [
@@ -77,7 +83,7 @@ void main() {
           ChangeNotifierProvider(create: (_) => GuestService(settings), lazy: false),
           ChangeNotifierProvider(create: (_) => WeatherService(settings)),
           ChangeNotifierProvider<AppsService>.value(value: apps),
-          ChangeNotifierProvider<NetworkService>(create: (_) => _Network()),
+          ChangeNotifierProvider<NetworkService>.value(value: network),
         ],
         child: MaterialApp(
             debugShowCheckedModeBanner: false,
@@ -86,14 +92,29 @@ void main() {
       ));
       await settle(20);
       await tester.sendKeyEvent(LogicalKeyboardKey.select);
-      await settle(40);
+      await settle(60);
 
-      final wifi = find.textContaining('Amadi_Guest', findRichText: true);
-      expect(tester.widget<RichText>(wifi).text.toPlainText(), contains(password));
-      final dial = tester.widget<RichText>(find.textContaining('Front desk', findRichText: true)).text.toPlainText();
-      expect(dial, allOf(contains('99'), contains('77')));
-      // Inside the screen, and clear of the apps below.
-      expect(tester.getRect(wifi).right, lessThan(1860));
+      SceneInfoPainter info() => _painter<SceneInfoPainter>(tester);
+      expect(info().info, isNotNull);
+      expect(info().seconds(), greaterThan(kPulseAt));
+      expect(_painter<SceneNetworkPainter>(tester).wired, isFalse);
+      network.plugIn();
+      await settle(1);
+      expect(_painter<SceneNetworkPainter>(tester).wired, isTrue);
+
+      // Move along the dock and open an app that isn't there.
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'amadi-dock-0');
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await settle(5);
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'amadi-dock-1');
+      await tester.pump(kPulseEvery); // the pulse comes back
+      await settle(2);
+      expect(info().again(), isNotNull);
+      await settle(30);
+      expect(info().again(), isNull);
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await settle(3);
+      expect(find.textContaining('is not installed on this TV'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
       // With AMADI_FRAMES=<folder>, the screen is also saved there as a picture.

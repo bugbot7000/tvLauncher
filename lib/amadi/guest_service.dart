@@ -3,6 +3,7 @@
  * Reads the guest sheet (Room Number, Title, Guest Name, Check-in, Check-out).
  */
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -23,6 +24,8 @@ class GuestService extends ChangeNotifier {
   String _status = 'Not checked yet';
   DateTime? _lastFetch;
   Timer? _timer;
+  static const _every = Duration(minutes: 2);
+  bool _emptyBefore = false;
 
   GuestService(this.settings) {
     // Show the last known guest straight away (the TV may restart the launcher
@@ -31,7 +34,11 @@ class GuestService extends ChangeNotifier {
       _guest = Guest('', sentenceCase(settings.cachedGuest));
     }
     refresh();
-    _timer = Timer.periodic(const Duration(minutes: 15), (_) => refresh());
+    // Every TV starts at its own moment, so they don't all read the sheet at once.
+    _timer = Timer(Duration(seconds: Random().nextInt(_every.inSeconds)), () {
+      refresh();
+      _timer = Timer.periodic(_every, (_) => refresh());
+    });
   }
 
   Guest? get guest => _guest;
@@ -65,6 +72,15 @@ class GuestService extends ChangeNotifier {
       _lastFetch = DateTime.now();
       final g = pickGuest(rows, room, DateTime.now(), settings.checkoutTime);
       final previous = settings.cachedGuestRoom == room ? settings.cachedGuest : null;
+      // A name that is suddenly gone may be a row being edited right now. Believe it only
+      // when the next check says the same: it signs the guest out of the streaming apps.
+      final gone = g == null && (previous ?? '').isNotEmpty;
+      if (gone && !_emptyBefore) {
+        _emptyBefore = true;
+        _setGuest(_guest, 'No name in the sheet, checking again');
+        return;
+      }
+      _emptyBefore = false;
       await settings.setCachedGuest(g?.name ?? '');
       await settings.setCachedGuestRoom(room);
       // New guest or checkout: sign out of the streaming apps and show them all again.

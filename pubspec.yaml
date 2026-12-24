@@ -73,6 +73,6 @@ flutter:
   uses-material-design: true
   assets:
     - assets/
-    - assets/wallpapers/
+    - assets/home/
     - assets/dock/
     - lib/l10n/

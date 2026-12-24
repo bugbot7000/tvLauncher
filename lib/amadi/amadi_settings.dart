@@ -41,14 +41,14 @@ class AmadiSettings extends ChangeNotifier {
   }
 
   /// Volume at power-on, restaurant reminder and idle turn-off are no longer shown in
-  /// Hotel settings. Values staff saved earlier are cleared once, so every TV uses the
-  /// defaults below. (Quiet hours times and zoom keep whatever the TV already has.)
+  /// Hotel settings. Values staff saved earlier are cleared once (the quiet hours volume
+  /// limit too), so every TV uses the defaults below. (Quiet hours times and zoom keep whatever the TV already has.)
   Future<void> _resetHiddenOnce() async {
-    if (_prefs.getBool('amadi_hidden_defaults_v1') ?? false) return;
-    for (final key in const ['start_volume', 'dinner_time', 'auto_off_minutes']) {
+    if (_prefs.getBool('amadi_hidden_defaults_v2') ?? false) return;
+    for (final key in const ['start_volume', 'dinner_time', 'auto_off_minutes', 'quiet_volume']) {
       await _prefs.remove('amadi_$key');
     }
-    await _prefs.setBool('amadi_hidden_defaults_v1', true);
+    await _prefs.setBool('amadi_hidden_defaults_v2', true);
   }
 
   String _s(String key, String def) => _prefs.getString('amadi_$key') ?? def;
@@ -79,7 +79,7 @@ class AmadiSettings extends ChangeNotifier {
   String get staffPin => _s('staff_pin', '2580');
   Future<void> setStaffPin(String v) => _set('staff_pin', v.replaceAll(RegExp(r'[^0-9]'), ''));
 
-  String get quietVolume => _s('quiet_volume', '10');
+  String get quietVolume => _s('quiet_volume', '11');
   Future<void> setQuietVolume(String v) => _set('quiet_volume', v.trim());
   String get quietStart => _s('quiet_start', '22:00');
   Future<void> setQuietStart(String v) => _set('quiet_start', v.trim());
