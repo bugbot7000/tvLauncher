@@ -20,10 +20,8 @@ import 'package:flutter/material.dart';
 
 const double kStageW = 1920, kStageH = 1080;
 
-/// The pulse on the Wi-Fi and phone details starts here, and is played again every
-/// [kPulseEvery] while the home screen is in front.
-const double kPulseAt = 2.45;
-const Duration kPulseEvery = Duration(seconds: 8);
+/// The pulse that runs once through the Wi-Fi and phone details starts here.
+const double kPulseAt = 2.15;
 
 const double _kMaxWidth = 1700;
 const Color _kWhite = Color(0xFFFFFFFF), _kYellow = Color(0xFFFFC225);
@@ -54,16 +52,30 @@ class Bez {
   }
 }
 
-const _glide = Bez(.45, 0, .15, 1);
-const _in = Bez(.2, .9, .25, 1);
-const _leave = Bez(.55, 0, .8, .2);
-const _drop = Bez(.34, 1.4, .5, 1);
-const _soft = Bez(.16, 1, .3, 1);
-const _ease = Bez(.25, .1, .25, 1);
 const _grow = Bez(.3, 1.3, .5, 1);
 
-/// Progress of a part that starts [delay] s after the button press and takes [length] s.
-double _seg(double s, double delay, double length, Bez e) => e((s - delay) / length);
+/// 0 to 1 over the part of the animation that starts at [from] and takes [length] s.
+double _part(double s, double from, double length) => ((s - from) / length).clamp(0.0, 1.0);
+
+double _cube(double p) => p * p * p;
+
+/// 0 to 1, a little past it, and back to rest.
+double _spring(double t, double speed, double damping) => t <= 0 ? 0 : 1 - math.exp(-damping * t) * math.cos(speed * t);
+
+/// Scattered but always the same, so every run of the animation is identical.
+double _scatter(int i) {
+  final x = math.sin(i * 127.1 + 3.7) * 43758.5;
+  return x - x.floorToDouble();
+}
+
+/// The point the welcome flies away from and the home screen comes out of.
+const Offset _kVanish = Offset(960, 440);
+
+/// How large something is while it comes in from the distance (1 = in place).
+double _near(double u) => .3 + .7 * _spring(u, 8, 6.5);
+
+/// Where that puts something that rests at [rest], as a distance from there.
+Offset _fromAfar(Offset rest, double near) => (rest - _kVanish) * (near - 1) + Offset(0, (1 - near) * 60);
 
 // ==================================================================== sheets
 
@@ -138,10 +150,13 @@ class _Batch {
   final _c = <Color>[];
   _Batch(this.k);
 
-  /// Draws [p] with its top left corner at ([x], [y]), [scale] times its resting size.
-  void add(_Piece p, double x, double y, {double scale = 1, Color color = const Color(0xFFFFFFFF)}) {
-    if (p.rest.isEmpty) return;
-    _t.add(RSTransform(scale / k, 0, x, y));
+  /// Draws [p] moved by [move], and [scale] times its size and turned by [turn] (radians)
+  /// around [pivot], a point on the stage where the piece rests.
+  void add(_Piece p, {Offset move = Offset.zero, Offset pivot = Offset.zero, double scale = 1, double turn = 0, Color color = _kWhite}) {
+    if (p.rest.isEmpty || color.a <= 0) return;
+    final c = scale * math.cos(turn), s = scale * math.sin(turn);
+    final dx = p.rest.left - pivot.dx, dy = p.rest.top - pivot.dy;
+    _t.add(RSTransform(c / k, s / k, pivot.dx + move.dx + c * dx - s * dy, pivot.dy + move.dy + s * dx + c * dy));
     _r.add(p.src);
     _c.add(color);
   }
@@ -230,12 +245,23 @@ class _Glyph {
   final _Piece face, shadow;
   const _Glyph(this.face, this.shadow);
 
-  void draw(_Batch faces, _Batch shadows, {double dx = 0, double dy = 0, double alpha = 1, double shadowAlpha = 1, Color color = _kWhite}) {
+  /// Middle of the letter, on a line whose middle is at [y].
+  Offset centre(double y) => Offset(face.x + face.advance / 2, y);
+
+  void draw(_Batch faces, _Batch shadows,
+      {Offset move = Offset.zero, Offset pivot = Offset.zero, double scale = 1, double turn = 0, double alpha = 1, double shadowAlpha = 1, Color color = _kWhite}) {
     if (alpha <= 0) return;
-    faces.add(face, face.rest.left + dx, face.rest.top + dy, color: color.withValues(alpha: alpha));
+    faces.add(face, move: move, pivot: pivot, scale: scale, turn: turn, color: color.withValues(alpha: alpha));
     if (shadowAlpha > 0) {
-      shadows.add(shadow, shadow.rest.left + dx, shadow.rest.top + dy, color: _kWhite.withValues(alpha: alpha * shadowAlpha));
+      shadows.add(shadow, move: move, pivot: pivot, scale: scale, turn: turn, color: _kWhite.withValues(alpha: alpha * shadowAlpha));
     }
+  }
+
+  /// Comes in from the distance to its place; [u] is the time since it set off.
+  void arrive(_Batch faces, _Batch shadows, Offset centre, double u) {
+    if (u <= 0) return;
+    final near = _near(u);
+    draw(faces, shadows, move: _fromAfar(centre, near), pivot: centre, scale: near, alpha: _part(u, 0, .22));
   }
 }
 
@@ -250,23 +276,6 @@ List<_Glyph> _glyphs(_SheetBuilder b, String text, TextStyle style, double x, do
 _Glyph _phrase(_SheetBuilder b, String text, TextStyle style, double x, double top, double lineHeight, {double pad = 6}) => _Glyph(
     _run(b, TextSpan(text: text, style: style), x, top, lineHeight, pad: pad),
     _run(b, TextSpan(text: text, style: _dark(style)), x, top, lineHeight, pad: math.max(pad, _kShadowPad)));
-
-/// Letters that slide behind the edge of their line.
-void _slideLine(Canvas canvas, double k, ui.Image image, List<_Glyph> line, double top, double bottom, double Function(int i) offset) {
-  final faces = _Batch(k), shadows = _Batch(k);
-  final h = bottom - top;
-  for (var i = 0; i < line.length; i++) {
-    final dy = offset(i), gone = dy.abs() / h;
-    if (gone >= 1) continue;
-    // The shadow isn't cut off at the edge, so it goes before the letter does.
-    line[i].draw(faces, shadows, dy: dy, shadowAlpha: math.pow(1 - gone, 3).toDouble());
-  }
-  shadows.draw(canvas, image);
-  canvas.save();
-  canvas.clipRect(Rect.fromLTRB(0, top, kStageW, bottom), doAntiAlias: false);
-  faces.draw(canvas, image);
-  canvas.restore();
-}
 
 enum SceneIcon { wifi, wifiOff, ethernet, ethernetOff, key, bell, food }
 
@@ -377,8 +386,9 @@ class GreetingSheet {
   late final ui.Image image;
   late final List<_Glyph> _dear, _welcome, _good;
   late final _Glyph _press;
-  _Glyph? _name0, _name1;
-  late final double _x0, _x1, _size0, _size1;
+  _Glyph? _name0, _name1, _nameNear;
+  late final double _size0, _size1, _nearSize;
+  late final Offset _centre0, _centre1;
   GreetingSheet._(this.k);
 
   void dispose() => image.dispose();
@@ -394,22 +404,27 @@ class GreetingSheet {
     final d = s._size0 = 109 * math.min(1, _kMaxWidth / w);
     w *= d / 109;
     var x = (kStageW - w) / 2;
-    s._x0 = x + _widthOf('Dear ', roman(d));
+    final x0 = x + _widthOf('Dear ', roman(d));
+    s._centre0 = Offset(x0 + _widthOf(words.name, italic(d)) / 2, _dearTop + _dearH / 2);
     s._dear = !hasName
         ? const []
         : [
             ..._glyphs(b, 'Dear ', roman(d), x, _dearTop, _dearH),
-            ..._glyphs(b, ',', roman(d), s._x0 + _widthOf(words.name, italic(d)), _dearTop, _dearH),
+            ..._glyphs(b, ',', roman(d), x0 + _widthOf(words.name, italic(d)), _dearTop, _dearH),
           ];
     w = _widthOf(good, roman(96)) + _widthOf(words.name, italic(96));
     final g = s._size1 = 96 * math.min(1, _kMaxWidth / w);
     x = (kStageW - w * g / 96) / 2;
-    s._x1 = x + _widthOf(good, roman(g));
+    final x1 = x + _widthOf(good, roman(g)), nameWidth = _widthOf(words.name, italic(g));
+    s._centre1 = Offset(x1 + nameWidth / 2, _hiTop + _hiH / 2);
     s._good = _glyphs(b, good, roman(g), x, _hiTop, _hiH);
     if (hasName) {
-      // Drawn for both sizes, so it is sharp at rest on either screen.
-      s._name0 = _phrase(b, words.name, italic(d), s._x0, _dearTop, _dearH, pad: 24);
-      s._name1 = _phrase(b, words.name, italic(g), s._x1, _hiTop, _hiH, pad: 24);
+      // Drawn for both sizes, so it is sharp at rest on either screen, and once larger for
+      // the moment it flies close by.
+      s._name0 = _phrase(b, words.name, italic(d), x0, _dearTop, _dearH, pad: 24);
+      s._name1 = _phrase(b, words.name, italic(g), x1, _hiTop, _hiH, pad: 24);
+      final near = s._nearSize = g * (_kMaxWidth / nameWidth).clamp(1.0, 1.8);
+      s._nameNear = _phrase(b, words.name, italic(near), s._centre1.dx - _widthOf(words.name, italic(near)) / 2, _hiTop, _hiH, pad: 24);
     }
     const welcome = 'Welcome to Amadi Beach Front Resort', press = 'Press any button to continue';
     s._welcome = _glyphs(b, welcome, roman(65), (kStageW - _widthOf(welcome, roman(65))) / 2, _welTop, _welH);
@@ -421,23 +436,48 @@ class GreetingSheet {
 
   void paint(Canvas canvas, double s) {
     final faces = _Batch(k), shadows = _Batch(k);
-    if (s < 1.1) {
-      _slideLine(canvas, k, image, _dear, _dearTop - 6, _dearTop + _dearH + 10, (i) => -190 * _seg(s, .05 + i * .03, .45, _leave));
-      _slideLine(canvas, k, image, _welcome, _welTop - 6, _welTop + _welH + 6, (i) => 112 * _seg(s, .02 + i * .012, .42, _leave));
-      final p = _seg(s, 0, .45, _leave);
-      if (p < 1) _press.draw(faces, shadows, dy: 240 * p);
-    }
-    if (s > .6) _slideLine(canvas, k, image, _good, _hiTop - 6, _hiTop + _hiH + 8, (i) => 162 * (1 - _seg(s, .6 + i * .035, .7, _in)));
+    // The welcome flies past the viewer, each letter in its own time.
+    if (s < .75) {
+      var i = 0;
+      void leave(_Glyph g, double y) {
+        final p = _part(s, .02 + _scatter(i) * .16, .55), near = 1 + _cube(p) * 3.4, centre = g.centre(y);
+        g.draw(faces, shadows,
+            move: (centre - _kVanish) * (near - 1),
+            pivot: centre,
+            scale: near,
+            turn: (i.isOdd ? 1 : -1) * _cube(p) * math.pi / 18,
+            alpha: 1 - math.pow(p, 2.2).toDouble(),
+            // Large faint shadows cost a slow TV more than they show.
+            shadowAlpha: 1 - _part(near, 1.2, .8));
+        i++;
+      }
 
-    // The name is one object that glides from the welcome to its place at home.
+      for (final g in _dear) {
+        leave(g, _dearTop + _dearH / 2);
+      }
+      for (final g in _welcome) {
+        leave(g, _welTop + _welH / 2);
+      }
+      final p = _part(s, 0, .3);
+      _press.draw(faces, shadows,
+          move: Offset(0, 90 * _cube(p) - 20 * math.sin(p * math.pi / 2)), pivot: const Offset(kStageW / 2, 970), scale: 1 - .1 * p, alpha: 1 - p);
+    }
+    for (final g in _good) {
+      final centre = g.centre(_hiTop + _hiH / 2);
+      g.arrive(faces, shadows, centre, s - .72 - (centre.dx - kStageW / 2).abs() / (kStageW / 2) * .25);
+    }
+
+    // The name is one object: it comes close, then settles into its place at home.
     if (s <= 0) {
       _name0?.draw(faces, shadows);
     } else if (_name1 != null) {
-      final p = _seg(s, .12, 1.15, _glide), z = _size0 / _size1, scale = z + (1 - z) * p;
-      final x = _x0 + (_x1 - _x0) * p, mid0 = _dearTop + _dearH / 2, mid1 = _hiTop + _hiH / 2, y = mid0 + (mid1 - mid0) * p;
-      void one(_Batch b, _Piece q) => b.add(q, x + (q.rest.left - _x1) * scale, y + (q.rest.top - mid1) * scale, scale: scale);
-      one(shadows, _name1!.shadow);
-      one(faces, _name1!.face);
+      const start = .08, length = .95;
+      final p = _part(s, start, length), way = p < .5 ? 4 * _cube(p) : 1 - 4 * _cube(1 - p);
+      final landed = s - start - length * .86, bump = landed > 0 ? math.exp(-7 * landed) * math.sin(11 * landed) : 0.0;
+      final z = _size0 / _size1, scale = z + (1 - z) * way + .95 * math.sin(p * math.pi) + .1 * bump;
+      final close = scale > 1.25;
+      (close ? _nameNear! : _name1!)
+          .draw(faces, shadows, move: (_centre0 - _centre1) * (1 - way), pivot: _centre1, scale: close ? scale * _size1 / _nearSize : scale);
     }
     shadows.draw(canvas, image);
     faces.draw(canvas, image);
@@ -489,10 +529,12 @@ class ClockSheet {
   }
 
   void paint(Canvas canvas, double s) {
-    if (s <= .55) return;
-    _slideLine(canvas, k, image, _digits, _top - 14, _top + _h + 6, (i) => -200 * (1 - _seg(s, .55 + i * .07, .75, _drop)));
+    if (s <= .5) return;
     final faces = _Batch(k), shadows = _Batch(k);
-    _date.draw(faces, shadows, dy: -320 * (1 - _seg(s, .6, .8, _soft)));
+    for (var i = 0; i < _digits.length; i++) {
+      _digits[i].arrive(faces, shadows, _digits[i].centre(_top + _h / 2), s - .5 - i * .05);
+    }
+    _date.arrive(faces, shadows, _date.centre(277.5), s - .72);
     shadows.draw(canvas, image);
     faces.draw(canvas, image);
   }
@@ -524,7 +566,7 @@ class _InfoItem {
 /// Wi-Fi name and password, front desk and restaurant: one icon each.
 class InfoSheet {
   static const double _row1 = 552, _row2 = 622, _rowH = 60, _size = 36, _iconSize = 42, _space = 14, _between = 64;
-  static const _starts = [0.0, .55, 1.25, 1.5];
+  static const _starts = [0.0, .5, 1.15, 1.35];
   final double k;
   late final ui.Image image;
   final List<_InfoItem> _items = [];
@@ -541,7 +583,7 @@ class InfoSheet {
     s._row(b, _row2, [(SceneIcon.bell, 'Front desk', words.desk), (SceneIcon.food, 'Restaurant', words.restaurant)], wave: false);
     s.pulseLength = [
       _starts[3] + .6,
-      for (var i = 0; i < 2; i++) _starts[i] + .12 + s._items[i].letters.length * .035 + .42,
+      for (var i = 0; i < 2; i++) _starts[i] + .1 + s._items[i].letters.length * .032 + .42,
     ].reduce(math.max);
     s.image = await b.bake();
     return s;
@@ -584,35 +626,27 @@ class InfoSheet {
     }
   }
 
-  static double _swell(double u) => u <= 0 || u >= 1 ? 0 : math.pow(math.sin(math.pi * u), 1.3).toDouble();
+  static double _swell(double u) => u <= 0 || u >= 1 ? 0 : math.pow(math.sin(math.pi * u), 2).toDouble();
 
-  /// [again]: seconds into a repeated pulse, or null when none is running.
-  void paint(Canvas canvas, double s, double? again) {
+  void paint(Canvas canvas, double s) {
     if (s <= 0) _prime(canvas, image);
-    if (s <= 1.15) return;
+    if (s <= .86) return;
     final faces = _Batch(k), shadows = _Batch(k);
-    final first = s - kPulseAt, pulse = again ?? first;
     for (var i = 0; i < _items.length; i++) {
-      final it = _items[i], t = (s - 1.15 - i * .1) / .6;
-      if (t <= 0) continue;
-      final p = _drop(t), scale = .9 + .1 * p, alpha = p.clamp(0.0, 1.0), dy = 60 * (1 - p);
-      void put(_Glyph g, Offset around, double more, [Color color = _kWhite]) {
-        // Its own pulse first, then the whole item's arrival.
-        final z = scale * more, o = it.centre + (around - it.centre) * scale;
-        void one(_Batch b, _Piece q, Color c) => b.add(
-            q, o.dx + (q.rest.left - around.dx) * z, o.dy + (q.rest.top - around.dy) * z + dy,
-            scale: z, color: c.withValues(alpha: alpha));
-        one(shadows, g.shadow, _kWhite);
-        one(faces, g.face, color);
-      }
+      final it = _items[i], u = s - .86 - i * .09;
+      if (u <= 0) continue;
+      final near = _near(u), alpha = _part(u, 0, .22), move = _fromAfar(it.centre, near), pulse = s - kPulseAt - _starts[i];
+      // Its own pulse, inside the arrival of the whole item.
+      void put(_Glyph g, Offset around, {double more = 1, double lift = 0, double turn = 0, Color color = _kWhite}) => g.draw(faces, shadows,
+          move: move + (around - it.centre) * (near - 1) - Offset(0, lift), pivot: around, scale: near * more, turn: turn, alpha: alpha, color: color);
 
-      put(it.icon, it.iconCentre, 1 + .32 * _swell((pulse - _starts[i]) / .6));
-      put(it.label, it.centre, 1);
-      if (it.value != null) put(it.value!, it.centre, 1, _kYellow);
+      final ring = _swell(pulse / .6);
+      put(it.icon, it.iconCentre, more: 1 + .36 * ring, turn: -math.pi / 18 * ring * math.sin(pulse * 12));
+      put(it.label, it.centre);
+      if (it.value != null) put(it.value!, it.centre, color: _kYellow);
       for (var j = 0; j < it.letters.length; j++) {
-        final g = it.letters[j], start = _starts[i] + .12 + j * .035;
-        final yellow = Color.lerp(_kWhite, _kYellow, ((first - start) / .3).clamp(0.0, 1.0))!;
-        put(g, Offset(g.face.x + g.face.advance / 2, it.centre.dy + 8), 1 + .24 * _swell((pulse - start) / .42), yellow);
+        final g = it.letters[j], t = pulse - .1 - j * .032, wave = _swell(t / .42);
+        put(g, g.centre(it.centre.dy), more: 1 + .26 * wave, lift: 9 * wave, color: Color.lerp(_kWhite, _kYellow, _part(t, 0, .28))!);
       }
     }
     shadows.draw(canvas, image);
@@ -622,7 +656,8 @@ class InfoSheet {
 
 // ==================================================================== painters
 
-/// The photo (sharp, with its blurred copy on top during the welcome).
+/// The photo: a blurred copy on the welcome, which rushes closer while the sharp one
+/// comes into focus over it.
 class ScenePhotoPainter extends CustomPainter {
   final double Function() seconds;
   final Animation<double> wallFade;
@@ -645,11 +680,14 @@ class ScenePhotoPainter extends CustomPainter {
   }
 
   void _pair(Canvas canvas, ui.Image? s, ui.Image? b, double alpha, double secs) {
-    final scale = 1.12 - .12 * _seg(secs, 0, 2, _soft), blurA = 1 - _seg(secs, .1, 1.2, _ease);
-    final dst = Rect.fromCenter(center: const Offset(kStageW / 2, kStageH / 2), width: kStageW * scale, height: kStageH * scale);
-    // While the blurred copy covers it completely, skip the sharp photo.
-    if (s != null && (blurA < 1 || b == null)) _draw(canvas, s, dst, alpha);
-    if (b != null && blurA > 0) _draw(canvas, b, dst, alpha * blurA);
+    Rect zoom(double z) => Rect.fromCenter(center: const Offset(kStageW / 2, kStageH / 2), width: kStageW * z, height: kStageH * z);
+    final focus = s == null ? 0.0 : (b == null ? 1.0 : _part(secs, .18, .42));
+    // Only one of the two is drawn whenever it covers the other completely.
+    if (b != null && focus < 1) _draw(canvas, b, zoom(1 + 1.1 * _cube(_part(secs, 0, .65))), alpha);
+    if (s != null && focus > 0) {
+      final p = _part(secs, .2, 1.7);
+      _draw(canvas, s, zoom(p >= 1 ? 1 : 1 + .5 * math.pow(2, -10 * p)), alpha * focus);
+    }
   }
 
   @override
@@ -679,6 +717,7 @@ class SceneTextPainter extends CustomPainter {
     // On the welcome, touch the pictures that come later (invisibly small and faint), so
     // the TV has them ready before the animation instead of during it.
     if (s <= 0 && clock != null) _prime(canvas, clock!.image);
+    _streaks(canvas, s);
     clock?.paint(canvas, s);
     greeting?.paint(canvas, s);
   }
@@ -687,15 +726,40 @@ class SceneTextPainter extends CustomPainter {
   bool shouldRepaint(SceneTextPainter old) => old.greeting != greeting || old.clock != clock;
 }
 
-/// Wi-Fi and phone details, in a layer of their own: the pulse redraws nothing else.
+/// Yellow and white streaks of light that rush past, all in one drawing.
+void _streaks(Canvas canvas, double s) {
+  if (s <= .05 || s >= 1.1) return;
+  const count = 60;
+  final points = <Offset>[], colors = <Color>[], order = <int>[];
+  for (var i = 0; i < count; i++) {
+    final p = _part(s, .05 + _scatter(i + 9) * .45, .6);
+    if (p <= 0 || p >= 1) continue;
+    final angle = _scatter(i + 70) * 2 * math.pi, far = _cube(p), from = 130 + far * 1200, length = 8 + far * 170, half = 2 + p * 5;
+    final way = Offset(math.cos(angle), math.sin(angle) * .75), side = Offset(-way.dy, way.dx) / way.distance * half;
+    final tail = _kVanish + way * from, head = tail + way * length;
+    final color = (i % 4 == 0 ? _kWhite : _kYellow).withValues(alpha: math.min(1, p * 4) * (1 - p * .6)), none = color.withValues(alpha: 0);
+    // Solid along the middle, fading to the sides and at both tips.
+    final n = points.length;
+    points.addAll([tail - side, tail, tail + side, head - side, head, head + side, tail - way * half, head + way * half]);
+    colors.addAll([none, color, none, none, color, none, none, none]);
+    for (final t in const [0, 1, 3, 1, 4, 3, 1, 2, 4, 2, 5, 4, 0, 6, 1, 1, 6, 2, 3, 4, 7, 4, 5, 7]) {
+      order.add(n + t);
+    }
+  }
+  if (points.isEmpty) return;
+  final v = ui.Vertices(ui.VertexMode.triangles, points, colors: colors, indices: order);
+  canvas.drawVertices(v, BlendMode.dst, Paint());
+  v.dispose();
+}
+
+/// Wi-Fi and phone details.
 class SceneInfoPainter extends CustomPainter {
   final double Function() seconds;
-  final double? Function() again;
   final InfoSheet? info;
-  SceneInfoPainter({required Listenable repaint, required this.seconds, required this.again, required this.info}) : super(repaint: repaint);
+  SceneInfoPainter({required Listenable repaint, required this.seconds, required this.info}) : super(repaint: repaint);
 
   @override
-  void paint(Canvas canvas, Size size) => info?.paint(canvas, seconds(), again());
+  void paint(Canvas canvas, Size size) => info?.paint(canvas, seconds());
 
   @override
   bool shouldRepaint(SceneInfoPainter old) => old.info != info;
@@ -774,14 +838,15 @@ class DockSheet {
 
   void paint(Canvas canvas, double s, List<int> slots, List<double> weights) {
     if (s <= 0) _prime(canvas, image);
-    if (s <= .85) return;
+    if (s <= .8) return;
     // All apps arrive the same size with equal gaps; then the selected one grows and
     // pushes the others along.
-    final pick = _seg(s, 1.75, .28, _grow);
+    final pick = _grow((s - 1.75) / .28);
     final rects = layout(weights, pick), batch = _Batch(k);
     for (var i = 0; i < rects.length; i++) {
-      final r = rects[i], w = r.width, h = r.height;
-      final at = Offset(r.left, r.top + 330 * (1 - _seg(s, .85 + i * .07, .8, _drop)));
+      final r = rects[i], w = r.width, h = r.height, u = s - .8 - i * .08;
+      if (u <= 0) continue;
+      final at = Offset(r.left, r.top + 330 * (1 - _spring(u, 8.5, 5.6)));
       final f = (weights[i] * pick).clamp(0.0, 1.0);
       if (f > 0) {
         // The outline comes out from behind the tile.
@@ -796,7 +861,8 @@ class DockSheet {
               ..color = Color.fromRGBO(255, 255, 255, f));
       }
       final useSmall = (w - small.width).abs() < .01;
-      batch.add((useSmall ? _small : _big)[slots[i]], at.dx, at.dy, scale: useSmall ? 1 : w / big.width);
+      // Tiles rest at (0, 0) in their sheet.
+      batch.add((useSmall ? _small : _big)[slots[i]], move: at, scale: useSmall ? 1 : w / big.width);
     }
     batch.draw(canvas, image);
   }

@@ -107,11 +107,11 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
       await settle(5);
       expect(FocusManager.instance.primaryFocus?.debugLabel, 'amadi-dock-1');
-      await tester.pump(kPulseEvery); // the pulse comes back
-      await settle(2);
-      expect(info().again(), isNotNull);
-      await settle(30);
-      expect(info().again(), isNull);
+      // The pulse runs once: after that nothing moves.
+      final still = info().seconds();
+      await tester.pump(const Duration(seconds: 20));
+      expect(info().seconds(), still);
+      expect(tester.hasRunningAnimations, isFalse);
       await tester.sendKeyEvent(LogicalKeyboardKey.select);
       await settle(3);
       expect(find.textContaining('is not installed on this TV'), findsOneWidget);

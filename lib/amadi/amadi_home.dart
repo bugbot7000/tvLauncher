@@ -114,18 +114,6 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
   double get _secs => _reveal.value * _sceneLength;
   double get _sceneLength => kPulseAt + (_info?.pulseLength ?? 2.5);
 
-  // The pulse on the Wi-Fi and phone details, played again every few seconds. Between
-  // pulses nothing runs.
-  late final AnimationController _pulse;
-  Timer? _pulseTimer;
-  void _pulseAgain() {
-    if (!mounted || _welcome || _offWarning || _info == null || _reveal.value < 1) return;
-    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
-    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
-    _pulse.duration = Duration(milliseconds: (_info!.pulseLength * 1000).round());
-    _pulse.forward(from: 0);
-  }
-
   @override
   void initState() {
     super.initState();
@@ -135,12 +123,6 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
         // Words that changed during the animation are drawn now.
         if (status == AnimationStatus.completed && mounted) setState(() {});
       });
-    _pulse = AnimationController(vsync: this, animationBehavior: AnimationBehavior.preserve, duration: const Duration(seconds: 2))
-      ..addStatusListener((status) {
-        // New guest or minute during a pulse: drawn now.
-        if (status == AnimationStatus.completed && mounted) setState(() {});
-      });
-    _pulseTimer = Timer.periodic(kPulseEvery, (_) => _pulseAgain());
     _select = AnimationController(vsync: this, animationBehavior: AnimationBehavior.preserve, duration: const Duration(milliseconds: 260), value: 1);
     _wallFade = AnimationController(vsync: this, animationBehavior: AnimationBehavior.preserve, duration: const Duration(milliseconds: 2000), value: 1);
     HardwareKeyboard.instance.addHandler(_onAnyKey);
@@ -346,7 +328,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
   /// Redraws the word pictures when what they say has changed. Never during the
   /// animation: it would stutter.
   Future<void> _updateWords(GreetingWords greeting, ClockWords clock, InfoWords info) async {
-    if (!mounted || _baking || _reveal.isAnimating || _pulse.isAnimating) return;
+    if (!mounted || _baking || _reveal.isAnimating) return;
     final k = _pixelScale, all = k != _sheetScale;
     final newGreeting = all || greeting != _greetingWords, newClock = all || clock != _clockWords;
     final newInfo = all || info != _infoWords;
@@ -521,8 +503,6 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     _greeting?.dispose();
     _clockSheet?.dispose();
     _info?.dispose();
-    _pulseTimer?.cancel();
-    _pulse.dispose();
     _dock?.dispose();
     for (final im in [_sharp, _blur, _prevSharp, _prevBlur]) {
       im?.dispose();
@@ -642,9 +622,8 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
                         child: RepaintBoundary(
                           child: CustomPaint(
                             painter: SceneInfoPainter(
-                                repaint: Listenable.merge([_reveal, _pulse]),
+                                repaint: _reveal,
                                 seconds: () => _secs,
-                                again: () => _pulse.isAnimating ? _pulse.value * (_info?.pulseLength ?? 0) : null,
                                 info: _info),
                           ),
                         ),

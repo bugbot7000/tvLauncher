@@ -48,7 +48,7 @@ class _Scene {
       ScenePhotoPainter(repaint: still, seconds: () => s, wallFade: still, sharp: sharp, blur: blur).paint(c, size);
     }
     SceneTextPainter(repaint: still, seconds: () => s, greeting: greeting, clock: clock).paint(c, size);
-    SceneInfoPainter(repaint: still, seconds: () => s, again: () => null, info: info).paint(c, size);
+    SceneInfoPainter(repaint: still, seconds: () => s, info: info).paint(c, size);
     c.save();
     c.translate(1784, 62);
     SceneNetworkPainter(wired: wired, online: online).paint(c, const Size(40, 40));
@@ -109,7 +109,7 @@ void main() {
   testWidgets('frames of the animation', (tester) async {
     await tester.runAsync(() async {
       final scene = await _Scene.make('Maya');
-      for (final f in [0, 9, 18, 28, 58, 100]) {
+      for (final f in [0, 6, 9, 12, 14, 16, 18, 20, 23, 27, 32, 48, 60, 100]) {
         await _save(await scene.frame(f * .05), 'f${'$f'.padLeft(2, '0')}');
       }
       for (var w = 1; w <= 8; w++) {
