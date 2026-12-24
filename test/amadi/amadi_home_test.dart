@@ -45,7 +45,8 @@ void main() {
   });
 
   for (final (name, password) in [
-    ('Maya Sharma', 'maya1234'),
+    ('Maya', 'maya1234'),
+    ('Raj', 'raj12345'),
     ('Venkatanarasimharajuvaripeta', 'venkatanarasimharajuvaripeta1234'),
     ('', 'your first name + 1234'),
   ]) {

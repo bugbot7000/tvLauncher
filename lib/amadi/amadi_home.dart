@@ -35,6 +35,7 @@ import 'app_installer_page.dart';
 import 'guest_service.dart';
 import 'tv_list.dart';
 import 'weather_service.dart';
+import 'wifi_password.dart';
 
 const _kWallpapers = [
   'assets/wallpapers/Wall_1.jpg',
@@ -1736,12 +1737,6 @@ class _GuestInfo extends StatelessWidget {
   final String guestName, frontDesk, restaurant;
   const _GuestInfo({required this.guestName, required this.frontDesk, required this.restaurant});
 
-  /// First name in lowercase plus 1234.
-  static String passwordFor(String guestName) {
-    final first = guestName.trim().split(RegExp(r'\s+')).first.toLowerCase();
-    return first.isEmpty ? 'your first name + 1234' : '${first}1234';
-  }
-
   /// "Dial 99" in Hotel settings is shown as "99".
   static String _number(String s) => RegExp(r'\d+').firstMatch(s)?.group(0) ?? s.trim();
 
@@ -1772,7 +1767,7 @@ class _GuestInfo extends StatelessWidget {
         fit: BoxFit.scaleDown,
         alignment: Alignment.centerLeft,
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          _line(Icons.wifi, [('Wi-Fi', 'Amadi_Guest'), ('Password', passwordFor(guestName))]),
+          _line(Icons.wifi, [('Wi-Fi', 'Amadi_Guest'), ('Password', wifiPassword(guestName) ?? 'your first name + 1234')]),
           if (desk.isNotEmpty || food.isNotEmpty) ...[
             const SizedBox(height: 14),
             _line(Icons.phone_outlined, [
