@@ -33,7 +33,6 @@ import 'dock_icon_cache.dart';
 import 'amadi_settings_page.dart';
 import 'app_installer_page.dart';
 import 'guest_service.dart';
-import 'ticker_service.dart';
 import 'tv_list.dart';
 import 'weather_service.dart';
 
@@ -515,7 +514,6 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
       if (_sharp == null) _loadWall(_wallIndex);
       _syncRoom();
       context.read<GuestService>().refresh();
-      context.read<TickerService>().refresh();
     }
   }
 
@@ -633,7 +631,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
                       Positioned(right: 96, top: 64, child: _wifi(online, wired)),
                       Positioned(left: 112, top: 110, child: _clockBlock(weather)),
                       if (settings.roomNumber.isNotEmpty) Positioned(left: 112, top: 440, child: _roomTag(settings.roomNumber)),
-                      Positioned(left: 112, top: 612, child: _tip()),
+                      Positioned(left: 112, top: 612, child: _tip(name, settings)),
                       Positioned(
                         left: 0,
                         right: 0,
@@ -746,8 +744,9 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     );
   }
 
-  Widget _tip() {
-    return _moving(_reveal, () => Matrix4.translationValues(-1800 * (1 - _seg(_secs, 1.7, 1, _cTip)), 0, 0), const _Ticker());
+  Widget _tip(String name, AmadiSettings s) {
+    return _moving(_reveal, () => Matrix4.translationValues(-1800 * (1 - _seg(_secs, 1.7, 1, _cTip)), 0, 0),
+        _GuestInfo(guestName: name, frontDesk: s.frontDesk, restaurant: s.restaurant));
   }
 
   Widget _toastCard(AmadiSettings s) {
@@ -1732,166 +1731,57 @@ class _PrivacySplashState extends State<_PrivacySplash> with SingleTickerProvide
   }
 }
 
-/// One tip at a time from the TV Tickr sheet, changing every 8 seconds, with a ring and dots that fill until the next one.
-class _Ticker extends StatefulWidget {
-  const _Ticker();
-  @override
-  State<_Ticker> createState() => _TickerState();
-}
+/// The guest's Wi-Fi details and the phone numbers, always on screen under the greeting.
+class _GuestInfo extends StatelessWidget {
+  final String guestName, frontDesk, restaurant;
+  const _GuestInfo({required this.guestName, required this.frontDesk, required this.restaurant});
 
-class _TickerState extends State<_Ticker> with TickerProviderStateMixin {
-  late final AnimationController _fade = AnimationController(
-      vsync: this, animationBehavior: AnimationBehavior.preserve, duration: const Duration(milliseconds: 600), value: 1);
-  // Fills the ring around the icon and the current dot; when full, the next tip comes in.
-  late final AnimationController _prog = AnimationController(
-      vsync: this, animationBehavior: AnimationBehavior.preserve, duration: const Duration(seconds: 8))
-    ..addStatusListener((st) {
-      if (st == AnimationStatus.completed) _next();
-    });
-  int _index = 0;
-
-  @override
-  void initState() {
-    super.initState();
-    _prog.forward();
+  /// First name in lowercase plus 1234.
+  static String passwordFor(String guestName) {
+    final first = guestName.trim().split(RegExp(r'\s+')).first.toLowerCase();
+    return first.isEmpty ? 'your first name + 1234' : '${first}1234';
   }
 
-  Future<void> _next() async {
-    if (!mounted) return;
-    final n = context.read<TickerService>().messages.length;
-    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed || n < 2) {
-      _prog.forward(from: 0);
-      return;
-    }
-    await _fade.reverse();
-    if (!mounted) return;
-    setState(() => _index = (_index + 1) % n);
-    _prog.value = 0;
-    _fade.forward();
-    _prog.forward(from: 0);
-  }
+  /// "Dial 99" in Hotel settings is shown as "99".
+  static String _number(String s) => RegExp(r'\d+').firstMatch(s)?.group(0) ?? s.trim();
 
-  @override
-  void dispose() {
-    _prog.dispose();
-    _fade.dispose();
-    super.dispose();
-  }
-
-  static IconData _iconFor(String m) {
-    final t = m.toLowerCase();
-    if (t.contains('breakfast') || t.contains('lunch') || t.contains('dinner') || t.contains('restaurant menu')) {
-      return Icons.free_breakfast_outlined;
-    }
-    if (t.contains('housekeeping') || t.contains('clean')) return Icons.cleaning_services_outlined;
-    if (t.contains('checkout') || t.contains('check-out') || t.contains('check out')) return Icons.logout;
-    if (t.contains('dial') || t.contains('call') || t.contains('phone')) return Icons.phone_outlined;
-    if (t.contains('wifi') || t.contains('wi-fi')) return Icons.wifi;
-    if (t.contains('pool') || t.contains('beach')) return Icons.beach_access_outlined;
-    return Icons.info_outline;
+  Widget _line(IconData icon, List<(String, String)> parts) {
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      Icon(icon, color: _kGold, size: 38),
+      const SizedBox(width: 20),
+      Text.rich(
+        TextSpan(children: [
+          for (final (i, (label, value)) in parts.indexed) ...[
+            TextSpan(text: '${i > 0 ? '     ' : ''}$label  ', style: const TextStyle(color: Color(0xD9FFFFFF))),
+            TextSpan(text: value, style: const TextStyle(color: _kGold, fontWeight: FontWeight.w500)),
+          ],
+        ]),
+        maxLines: 1,
+        style: const TextStyle(fontSize: 38, height: 1.2),
+      ),
+    ]);
   }
 
   @override
   Widget build(BuildContext context) {
-    final msgs = context.watch<TickerService>().messages;
-    if (msgs.isEmpty) return const SizedBox(height: 72);
-    final n = msgs.length;
-    final i = _index % n;
-    final msg = msgs[i];
-    final many = n > 1;
-    return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-      SizedBox(
-        height: 72,
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          SizedBox(
-            width: 72,
-            height: 72,
-            child: Stack(alignment: Alignment.center, children: [
-              if (many)
-                RepaintBoundary(
-                  child: CustomPaint(size: const Size(72, 72), painter: _RingPainter(_prog)),
-                ),
-              FadeTransition(opacity: _fade, child: Icon(_iconFor(msg), color: _kGold, size: 40)),
+    final desk = _number(frontDesk), food = _number(restaurant);
+    // A very long name makes the lines smaller instead of cutting them off.
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 1696),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.centerLeft,
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          _line(Icons.wifi, [('Wi-Fi', 'Amadi_Guest'), ('Password', passwordFor(guestName))]),
+          if (desk.isNotEmpty || food.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            _line(Icons.phone_outlined, [
+              if (desk.isNotEmpty) ('Front desk', desk),
+              if (food.isNotEmpty) ('Restaurant', food),
             ]),
-          ),
-          const SizedBox(width: 20),
-          FadeTransition(
-            opacity: _fade,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 1500),
-              child: Text(msg,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 48, color: Colors.white)),
-            ),
-          ),
+          ],
         ]),
       ),
-      if (many)
-        Padding(
-          padding: const EdgeInsets.only(left: 92, top: 12),
-          child: RepaintBoundary(
-            child: CustomPaint(size: _DotsPainter.sizeFor(n), painter: _DotsPainter(_prog, n, i)),
-          ),
-        ),
-    ]);
+    );
   }
-}
-
-/// Gold ring around the tip icon, filling clockwise over the tip's 8 seconds.
-class _RingPainter extends CustomPainter {
-  final Animation<double> progress;
-  _RingPainter(this.progress) : super(repaint: progress);
-  static final _track = Paint()
-    ..style = PaintingStyle.stroke
-    ..strokeWidth = 4
-    ..color = const Color(0x26FFFFFF);
-  static final _fill = Paint()
-    ..style = PaintingStyle.stroke
-    ..strokeWidth = 4
-    ..strokeCap = StrokeCap.round
-    ..color = _kGold;
-  @override
-  void paint(Canvas canvas, Size size) {
-    final r = Rect.fromCircle(center: size.center(Offset.zero), radius: size.width / 2 - 3);
-    canvas.drawOval(r, _track);
-    final p = progress.value;
-    if (p > 0) canvas.drawArc(r, -math.pi / 2, 2 * math.pi * p, false, _fill);
-  }
-
-  @override
-  bool shouldRepaint(_RingPainter old) => old.progress != progress;
-}
-
-/// One dot per tip; the current one is stretched and fills with gold.
-class _DotsPainter extends CustomPainter {
-  final Animation<double> progress;
-  final int count, current;
-  _DotsPainter(this.progress, this.count, this.current) : super(repaint: progress);
-  static const _d = 10.0, _on = 44.0, _gap = 12.0;
-  static Size sizeFor(int n) => Size((n - 1) * (_d + _gap) + _on, _d);
-  static final _dim = Paint()..color = const Color(0x40FFFFFF);
-  static final _gold = Paint()..color = _kGold;
-  @override
-  void paint(Canvas canvas, Size size) {
-    var x = 0.0;
-    for (var k = 0; k < count; k++) {
-      final w = k == current ? _on : _d;
-      final rr = RRect.fromLTRBR(x, 0, x + w, _d, const Radius.circular(_d / 2));
-      canvas.drawRRect(rr, _dim);
-      if (k == current) {
-        final p = progress.value;
-        if (p > 0) {
-          canvas.save();
-          canvas.clipRRect(rr);
-          canvas.drawRect(Rect.fromLTWH(x, 0, w * p, _d), _gold);
-          canvas.restore();
-        }
-      }
-      x += w + _gap;
-    }
-  }
-
-  @override
-  bool shouldRepaint(_DotsPainter old) => old.progress != progress || old.count != count || old.current != current;
 }

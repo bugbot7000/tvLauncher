@@ -1,0 +1,111 @@
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flauncher/amadi/amadi_home.dart';
+import 'package:flauncher/amadi/amadi_settings.dart';
+import 'package:flauncher/amadi/guest_service.dart';
+import 'package:flauncher/amadi/weather_service.dart';
+import 'package:flauncher/providers/apps_service.dart';
+import 'package:flauncher/providers/network_service.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mockito/mockito.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../mocks.mocks.dart';
+
+class _Network extends ChangeNotifier implements NetworkService {
+  @override
+  bool get hasInternetAccess => true;
+  @override
+  NetworkType get networkType => NetworkType.Wifi;
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+Future<void> _font(String family, List<String> files) async {
+  final loader = FontLoader(family);
+  for (final f in files) {
+    loader.addFont(File(f).readAsBytes().then((b) => ByteData.sublistView(b)));
+  }
+  await loader.load();
+}
+
+void main() {
+  setUpAll(() async {
+    const f = 'assets/fonts';
+    await _font('Playfair Display', ['$f/PlayfairDisplay-Regular.ttf', '$f/PlayfairDisplay-Italic.ttf']);
+    await _font('Roboto', ['$f/Roboto-Light.ttf', '$f/Roboto-Regular.ttf', '$f/Roboto-Medium.ttf']);
+    final flutter = Platform.environment['FLUTTER_ROOT'];
+    final icons = File('$flutter/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf');
+    if (icons.existsSync()) await _font('MaterialIcons', [icons.path]);
+  });
+
+  for (final (name, password) in [
+    ('Maya Sharma', 'maya1234'),
+    ('Venkatanarasimharajuvaripeta', 'venkatanarasimharajuvaripeta1234'),
+    ('', 'your first name + 1234'),
+  ]) {
+    testWidgets('home screen shows Wi-Fi, password and phone numbers for "$name"', (tester) async {
+      tester.view.physicalSize = const Size(1920, 1080);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('amadi/bridge'),
+          (call) async => call.method.toLowerCase().contains('version') ? '1.0' : null);
+      SharedPreferences.setMockInitialValues(
+          {'amadi_room': '204', 'amadi_cached_guest': name, 'amadi_cached_guest_room': '204'});
+      final settings = AmadiSettings(await SharedPreferences.getInstance());
+      final apps = MockAppsService();
+      when(apps.applications).thenReturn([]);
+
+      // Pictures are decoded outside the test clock.
+      Future<void> settle(int rounds) async {
+        for (var i = 0; i < rounds; i++) {
+          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+      }
+
+      final key = GlobalKey();
+      await tester.pumpWidget(MultiProvider(
+        providers: [
+          ChangeNotifierProvider<AmadiSettings>.value(value: settings),
+          ChangeNotifierProvider(create: (_) => GuestService(settings), lazy: false),
+          ChangeNotifierProvider(create: (_) => WeatherService(settings)),
+          ChangeNotifierProvider<AppsService>.value(value: apps),
+          ChangeNotifierProvider<NetworkService>(create: (_) => _Network()),
+        ],
+        child: MaterialApp(
+            debugShowCheckedModeBanner: false,
+            theme: ThemeData(brightness: Brightness.dark, fontFamily: 'Roboto'),
+            home: RepaintBoundary(key: key, child: const AmadiHome())),
+      ));
+      await settle(20);
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await settle(40);
+
+      final wifi = find.textContaining('Amadi_Guest', findRichText: true);
+      expect(tester.widget<RichText>(wifi).text.toPlainText(), contains(password));
+      final dial = tester.widget<RichText>(find.textContaining('Front desk', findRichText: true)).text.toPlainText();
+      expect(dial, allOf(contains('99'), contains('77')));
+      // Inside the screen, and clear of the apps below.
+      expect(tester.getRect(wifi).right, lessThan(1860));
+      expect(tester.takeException(), isNull);
+
+      // With AMADI_FRAMES=<folder>, the screen is also saved there as a picture.
+      final dir = Platform.environment['AMADI_FRAMES'];
+      if (dir != null) {
+        await tester.runAsync(() async {
+          final img = await (key.currentContext!.findRenderObject()! as RenderRepaintBoundary).toImage();
+          final png = await img.toByteData(format: ui.ImageByteFormat.png);
+          File('$dir/home-${name.split(' ').first}.png').writeAsBytesSync(png!.buffer.asUint8List());
+        });
+      }
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(minutes: 1));
+    });
+  }
+}
