@@ -859,7 +859,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     _lastDigit = now;
     _typed = (_typed + digit);
     if (_typed.length > 4) _typed = _typed.substring(_typed.length - 4);
-    if (_typed.endsWith(kSettingsPasscode) && _typed != kOldSettingsPasscode) {
+    if (_typed.endsWith(kSettingsPasscode)) {
       _typed = '';
       _openSettings();
     } else if (_typed == kWelcomeCode) {

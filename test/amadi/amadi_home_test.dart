@@ -155,7 +155,7 @@ void main() {
       expect(info().seconds(), still);
       expect(FocusManager.instance.primaryFocus?.debugLabel, 'amadi-dock-0');
 
-      // 580 opens the settings; the old 2580 doesn't, although it ends in 580.
+      // 580 opens the settings, and so does the old 2580: once, with nothing left typed.
       const digit5 = LogicalKeyboardKey.digit5, digit8 = LogicalKeyboardKey.digit8, digit0 = LogicalKeyboardKey.digit0;
       Future<void> press(List<LogicalKeyboardKey> keys) async {
         for (final k in keys) {
@@ -166,6 +166,11 @@ void main() {
       }
 
       await press([LogicalKeyboardKey.digit2, digit5, digit8, digit0]);
+      expect(find.text('Hotel settings', skipOffstage: false), findsOneWidget);
+      Navigator.of(tester.element(find.text('Hotel settings'))).pop();
+      await settle(10);
+      expect(find.text('Hotel settings', skipOffstage: false), findsNothing);
+      await press([digit8, digit0]);
       expect(find.text('Hotel settings'), findsNothing);
       await press([digit5, digit8, digit0]);
       expect(find.text('Hotel settings'), findsOneWidget);

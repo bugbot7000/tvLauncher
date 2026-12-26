@@ -26,10 +26,9 @@ const List<DockSlot> kDockSlots = [
 /// Google Drive file ID of amadi-tv-apps.json, the list of apps the TV installs.
 const String kDefaultAppsManifestId = '1dB21sV_ZEcecWgwYkmmAsIOyqGG-AeU_';
 
-/// Typed on the home screen, opens the hotel settings.
+/// Typed on the home screen, opens the hotel settings. The code before December 26, 2026,
+/// 2580, ends in it and so opens them too.
 const String kSettingsPasscode = '580';
-/// The code before December 26, 2026. It ends in the new one, but must not open the settings.
-const String kOldSettingsPasscode = '2580';
 /// Typed on the home screen, shows the welcome screen again.
 const String kWelcomeCode = '0000';
 /// Google script (web app) that adds a TV's model, MAC addresses and room to the "TVs" tab.
