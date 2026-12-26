@@ -149,7 +149,7 @@
             android:exported="false" />
 
         <!-- Exported only to holders of DUMP (the Mac's ADB shell), like AmadiSetupReceiver:
-             am broadcast -n in.amadi.tvlauncher/com.omeda.arc.AmadiCards -es kind dinner|quiet -->
+             am broadcast -n in.amadi.tvlauncher/com.omeda.arc.AmadiCards -es kind sunset|dinner|quiet -->
         <receiver
             android:name=".AmadiCards"
             android:exported="true"

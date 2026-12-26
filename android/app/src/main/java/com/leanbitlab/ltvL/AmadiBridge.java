@@ -88,6 +88,11 @@ public final class AmadiBridge {
                 case "freeBytes":
                     result.success(new android.os.StatFs(activity.getFilesDir().getPath()).getAvailableBytes());
                     break;
+                case "besidePromo":
+                    // Where message cards go on the home screen.
+                    AmadiCardView.besidePromo = Boolean.TRUE.equals(call.argument("on"));
+                    result.success(null);
+                    break;
                 case "msSinceVolumeKey": {
                     long at = AmadiKeyService.lastKeyAt;
                     result.success(at == 0 ? -1 : (int) Math.min(Integer.MAX_VALUE, android.os.SystemClock.uptimeMillis() - at));

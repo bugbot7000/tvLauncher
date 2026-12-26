@@ -24,6 +24,7 @@ import 'amadi_settings.dart';
 import 'amadi_settings_page.dart';
 import 'app_installer_page.dart';
 import 'guest_service.dart';
+import 'off_card.dart';
 import 'promo_poster.dart';
 import 'promo_service.dart';
 import 'tv_list.dart';
@@ -497,6 +498,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     if (state == AppLifecycleState.paused) {
       _cancelOffWarning();
       _front = false;
+      _tellPromo(false);
       settings.setHomeVisible(false);
       PaintingBinding.instance.imageCache.clear();
       PaintingBinding.instance.imageCache.clearLiveImages();
@@ -593,6 +595,8 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     // Kept until the poster has faded away.
     if (promos.isNotEmpty) _promos = promos;
     final besidePromo = _place == ScenePlace.besidePromo;
+    final promoOn = besidePromo && promos.isNotEmpty && !_welcome && _front && !_posterFull && !_offWarning && (ModalRoute.isCurrentOf(context) ?? true);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _tellPromo(promoOn));
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (_, __) {
@@ -775,6 +779,15 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
   /// The promo: left goes back to the apps, OK shows it on the full screen.
   bool _posterSelected = false;
 
+  /// Message cards (sunset, restaurant, quiet hours) take the promo's place while it shows.
+  bool? _toldPromo;
+  void _tellPromo(bool on) {
+    on = on && _front; // an app may have come to the front since
+    if (on == _toldPromo) return;
+    _toldPromo = on;
+    AmadiBridge.besidePromo(on);
+  }
+
   void _togglePoster() => setState(() => _posterFull = !_posterFull);
 
   KeyEventResult _onPosterKey(KeyEvent event) {
@@ -816,15 +829,11 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
   Widget _offWarningPanel() {
     return Container(
       color: Colors.black, // fully black: nothing of the home screen shows
-      alignment: Alignment.center,
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        const Icon(Icons.power_settings_new, color: Colors.white, size: 56),
-        const SizedBox(height: 18),
-        Text('This TV will turn off in $_offCountdown seconds',
-            style: const TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.w500)),
-        const SizedBox(height: 10),
-        const Text('Press any button to keep it on', style: TextStyle(color: _kMint, fontSize: 20)),
-      ]),
+      // On the same 1920x1080 stage as the home screen.
+      child: FittedBox(
+        fit: BoxFit.cover,
+        child: SizedBox(width: kStageW, height: kStageH, child: Center(child: OffCard(seconds: _offCountdown))),
+      ),
     );
   }
 

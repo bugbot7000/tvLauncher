@@ -48,6 +48,13 @@ class AmadiBridge {
     }
   }
 
+  /// Whether the home screen shows a promo right now: message cards then use its place.
+  static Future<void> besidePromo(bool on) async {
+    try {
+      await _channel.invokeMethod('besidePromo', {'on': on});
+    } catch (_) {}
+  }
+
   /// This TV's address on the hotel network (cheap; no shell commands), or ''.
   static Future<String> localIp() async {
     try {

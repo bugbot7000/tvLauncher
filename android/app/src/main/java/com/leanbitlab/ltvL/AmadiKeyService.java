@@ -20,15 +20,13 @@ public class AmadiKeyService extends AccessibilityService {
     /** SystemClock.uptimeMillis() of the last volume press (0 = none yet). */
     static volatile long lastKeyAt = 0;
     private AmadiVolumeBar bar;
-    private AmadiCardView dinnerCard, quietCard;
+    private AmadiCardView card;
 
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
         bar = AmadiVolumeBar.attach(this);
-        // Restaurant: top right. Quiet hours: just left of the volume bar, in the middle.
-        dinnerCard = AmadiCardView.attach(this, android.view.Gravity.TOP | android.view.Gravity.END, 96, 122);
-        quietCard = AmadiCardView.attach(this, android.view.Gravity.CENTER_VERTICAL | android.view.Gravity.END, 128, 0);
+        card = AmadiCardView.attach(this);
         instance = this;
         AmadiRemote.start(this); // staff remote (All TVs page on staff phones)
     }
@@ -42,14 +40,17 @@ public class AmadiKeyService extends AccessibilityService {
 
     /** Shows a message card; false if it can't be drawn. */
     boolean showCard(String kind) {
-        String[] t = AmadiCards.text(this, kind);
-        if ("dinner".equals(kind)) {
-            if (dinnerCard == null) return false;
-            dinnerCard.show(t[0], t[1], AmadiCardView.ICON_FORK, 10000);
+        if (card == null) return false;
+        String[] t = AmadiCards.text(this, kind), lines = java.util.Arrays.copyOfRange(t, 1, t.length);
+        if ("sunset".equals(kind)) {
+            card.show(AmadiCardScene.SUN, true, t[0], lines, 13);
             return true;
         }
-        if (quietCard == null) return false;
-        quietCard.show(t[0], t[1], AmadiCardView.ICON_MOON, 4000);
+        if ("dinner".equals(kind)) {
+            card.show(AmadiCardScene.LAMPS, true, t[0], lines, 11);
+            return true;
+        }
+        if (!card.showingTall()) card.show(AmadiCardScene.MOON, false, t[0], lines, 6.5f);
         AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         if (am != null) showBar(am, AmadiQuietHours.limitNow(this, am));
         return true;

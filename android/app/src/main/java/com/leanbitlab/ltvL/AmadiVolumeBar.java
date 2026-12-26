@@ -22,7 +22,7 @@ import android.view.View;
 import android.view.WindowManager;
 
 final class AmadiVolumeBar extends View {
-    private static final int GOLD = 0xFFF3D9A4, PANEL = 0xFF121718, TRACK = 0x2EFFFFFF;
+    private static final int GOLD = 0xFFFFC225, EDGE = 0x66F3D9A4, PANEL = 0xFF121718, TRACK = 0x2EFFFFFF;
     private final float s; // design px -> screen px
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Handler h = new Handler(Looper.getMainLooper());
@@ -45,12 +45,14 @@ final class AmadiVolumeBar extends View {
             float scale = Math.min(dm.widthPixels / 1920f, dm.heightPixels / 1080f);
             AmadiVolumeBar bar = new AmadiVolumeBar(service, scale);
             WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                    Math.round(104 * scale), Math.round(520 * scale),
+                    Math.round(120 * scale), Math.round(440 * scale),
                     WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                             | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                     PixelFormat.TRANSLUCENT);
-            lp.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
+            // Just under the place of the quiet-hours card.
+            lp.gravity = Gravity.END | Gravity.TOP;
+            lp.y = Math.round(350 * scale);
             wm.addView(bar, lp);
             return bar;
         } catch (Throwable t) {
@@ -79,6 +81,12 @@ final class AmadiVolumeBar extends View {
         p.setStyle(Paint.Style.FILL);
         p.setColor(PANEL);
         c.drawRoundRect(new RectF(0, 0, w + r, ht), r, r, p);
+        // The thin gold edge of the message cards.
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(2 * s);
+        p.setColor(EDGE);
+        c.drawRoundRect(new RectF(s, s, w + r, ht - s), r, r, p);
+        p.setStyle(Paint.Style.FILL);
         // Number.
         p.setColor(0xFFFFFFFF);
         p.setTextAlign(Paint.Align.CENTER);

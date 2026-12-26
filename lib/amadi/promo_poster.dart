@@ -333,6 +333,11 @@ class PromoPosterState extends State<PromoPoster> with SingleTickerProviderState
                 child: Stack(fit: StackFit.expand, children: [
                   if (under != null) _layer(under),
                   FadeTransition(opacity: _fade, child: _layer(top)),
+                  // The thin gold edge of the message cards.
+                  if (!full)
+                    DecoratedBox(
+                        decoration: BoxDecoration(
+                            border: Border.all(color: const Color(0x66F3D9A4), width: 2), borderRadius: BorderRadius.circular(30))),
                 ]),
               ),
             ),

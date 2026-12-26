@@ -134,6 +134,7 @@ public class AmadiWifiService extends Service {
             @Override public void run() {
                 AmadiQuietHours.check(AmadiWifiService.this);
                 AmadiDinnerReminder.check(AmadiWifiService.this);
+                AmadiSunset.check(AmadiWifiService.this);
                 h.postDelayed(this, 2000);
             }
         }, 2000);
