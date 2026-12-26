@@ -2,7 +2,7 @@
  * Amadi additions to Arc Launcher (GPL-3.0-or-later).
  * Staff remote: staff open the "All TVs" page on a phone (served by the Google script),
  * tap a room, and land on this TV's own remote page, served from here on the hotel Wi-Fi.
- * Every key needs the staff PIN (2580 menu, default 2580); 5 wrong tries from one phone
+ * Every key needs the staff PIN (hotel settings, default 2580); 5 wrong tries from one phone
  * lock it out for 10 minutes. Nothing is shown on the TV's screen.
  * Arrows/OK/play/power: pressed by a small helper kept running on the TV (AmadiKeyHelper),
  * so presses are instant. Back/Home: directly. Volume: same code as the remote's volume
@@ -55,7 +55,7 @@ public final class AmadiRemote {
     private static final Map<String, int[]> fails = new HashMap<>();   // ip -> {count}
     private static final Map<String, Long> lockedUntil = new HashMap<>();
 
-    /** The staff PIN set in the 2580 menu (default 2580). */
+    /** The staff PIN set in the hotel settings (default 2580). */
     static String staffPin(Context c) {
         String p = pref(c, "staff_pin").trim();
         return p.isEmpty() ? "2580" : p;

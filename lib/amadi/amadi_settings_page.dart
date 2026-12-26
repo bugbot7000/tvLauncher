@@ -36,12 +36,12 @@ class _PasscodeDialogState extends State<_PasscodeDialog> {
   String? _error;
 
   void _add(String d) {
-    if (_entered.length >= 4) return;
+    if (_entered.length >= kSettingsPasscode.length) return;
     setState(() {
       _error = null;
       _entered += d;
     });
-    if (_entered.length == 4) {
+    if (_entered.length == kSettingsPasscode.length) {
       if (_entered == kSettingsPasscode) {
         Navigator.of(context).pop(true);
       } else {
@@ -87,7 +87,7 @@ class _PasscodeDialogState extends State<_PasscodeDialog> {
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                for (var i = 0; i < 4; i++)
+                for (var i = 0; i < kSettingsPasscode.length; i++)
                   Container(
                     margin: const EdgeInsets.all(6),
                     width: 14,

@@ -834,7 +834,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
   }
 
   /// Codes typed on the remote's number keys while on the home screen: the settings
-  /// passcode, or [kWelcomeCode] to show the welcome again.
+  /// passcode, or [kWelcomeCode] to show the welcome again. Only the last 4 numbers count.
   String _typed = '';
   DateTime _lastDigit = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -849,8 +849,8 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     if (now.difference(_lastDigit) > const Duration(seconds: 4)) _typed = '';
     _lastDigit = now;
     _typed = (_typed + digit);
-    if (_typed.length > kSettingsPasscode.length) _typed = _typed.substring(_typed.length - kSettingsPasscode.length);
-    if (_typed == kSettingsPasscode) {
+    if (_typed.length > 4) _typed = _typed.substring(_typed.length - 4);
+    if (_typed.endsWith(kSettingsPasscode) && _typed != kOldSettingsPasscode) {
       _typed = '';
       _openSettings();
     } else if (_typed == kWelcomeCode) {

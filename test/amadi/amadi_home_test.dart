@@ -155,12 +155,19 @@ void main() {
       expect(info().seconds(), still);
       expect(FocusManager.instance.primaryFocus?.debugLabel, 'amadi-dock-0');
 
-      // 2580 still opens the settings.
-      for (final k in [LogicalKeyboardKey.digit2, LogicalKeyboardKey.digit5, LogicalKeyboardKey.digit8, LogicalKeyboardKey.digit0]) {
-        await tester.sendKeyEvent(k);
-        await tester.pump(const Duration(milliseconds: 100));
+      // 580 opens the settings; the old 2580 doesn't, although it ends in 580.
+      const digit5 = LogicalKeyboardKey.digit5, digit8 = LogicalKeyboardKey.digit8, digit0 = LogicalKeyboardKey.digit0;
+      Future<void> press(List<LogicalKeyboardKey> keys) async {
+        for (final k in keys) {
+          await tester.sendKeyEvent(k);
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        await settle(10);
       }
-      await settle(10);
+
+      await press([LogicalKeyboardKey.digit2, digit5, digit8, digit0]);
+      expect(find.text('Hotel settings'), findsNothing);
+      await press([digit5, digit8, digit0]);
       expect(find.text('Hotel settings'), findsOneWidget);
       expect(find.text('Show only YouTube'), findsNothing);
       await tester.scrollUntilVisible(find.text('Amadi TV launcher'), 200, scrollable: find.byType(Scrollable).first);

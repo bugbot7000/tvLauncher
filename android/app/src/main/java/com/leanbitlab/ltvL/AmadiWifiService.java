@@ -22,6 +22,7 @@ public class AmadiWifiService extends Service {
     private android.os.HandlerThread lockThread;
     private android.content.BroadcastReceiver volumeChanged;
     private AmadiWifiOn wifiOn;
+    private AmadiPictureSound pictureSound;
 
     /**
      * Sets the TV volume to the "volume at power-on" setting (default 5), so a guest
@@ -95,6 +96,9 @@ public class AmadiWifiService extends Service {
         // Some TVs switch Wi-Fi off after a cold boot: switch it back on.
         wifiOn = new AmadiWifiOn(this);
         wifiOn.start();
+        // Picture and sound mode back to Standard at every power-on.
+        pictureSound = new AmadiPictureSound(this);
+        pictureSound.start();
         // The TV's "power button" usually just turns the screen off and on: reset volume then too.
         screenOn = new android.content.BroadcastReceiver() {
             @Override public void onReceive(Context c, Intent i) {
@@ -144,6 +148,7 @@ public class AmadiWifiService extends Service {
     public void onDestroy() {
         if (screenOn != null) try { unregisterReceiver(screenOn); } catch (Throwable ignored) {}
         if (wifiOn != null) wifiOn.stop();
+        if (pictureSound != null) pictureSound.stop();
         if (lock != null && lock.isHeld()) lock.release();
         if (volumeChanged != null) try { unregisterReceiver(volumeChanged); } catch (Throwable ignored) {}
         if (lockThread != null) lockThread.quit();
