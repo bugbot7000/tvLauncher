@@ -1,7 +1,7 @@
 {
-  "build": 121,
-  "url": "https://github.com/bugbot7000/tvLauncher/releases/download/amadi-build-121/amadi-tv-121-armv7.apk",
-  "sha256": "c6e549e255121fa510c32bca8bb2ca535090f61258f061091435b1ab26ba8507",
+  "build": 119,
+  "url": "https://github.com/bugbot7000/tvLauncher/releases/download/amadi-build-119/amadi-tv-119-armv7.apk",
+  "sha256": "de0efb8894d5284099033ef6610f59f6a668cb6ef744e5cb9296f6849b6332aa",
   "stockSettings": {
     "url": "https://drive.usercontent.google.com/download?id=1zypaVYjZ8iJ5RqvPDc-JaxonY4LyPAyz&export=download&confirm=t",
     "sha256": "79216a2061015ea60d231c8e581e341f3f58fafe63510661d0dc57ca58f6a824"
