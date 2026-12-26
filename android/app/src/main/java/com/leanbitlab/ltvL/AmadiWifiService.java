@@ -106,6 +106,8 @@ public class AmadiWifiService extends Service {
         // Failed updates, the maker's home screen, low storage.
         health = new AmadiHealth(this);
         health.start();
+        // Amadi start-up logo and animation, and always our home screen first (MT9255T/L only).
+        AmadiBootScreens.start(this);
         // The TV's "power button" usually just turns the screen off and on: reset volume then too.
         screenOn = new android.content.BroadcastReceiver() {
             @Override public void onReceive(Context c, Intent i) {
