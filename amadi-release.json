@@ -1,5 +1,9 @@
 {
   "build": 114,
   "url": "https://github.com/bugbot7000/tvLauncher/releases/download/amadi-build-114/amadi-tv-114-armv7.apk",
-  "sha256": "52d654524513fcf6d1fd89f3aacbc9adbfa6294a7359c63d4ed59400da7f7e4b"
+  "sha256": "52d654524513fcf6d1fd89f3aacbc9adbfa6294a7359c63d4ed59400da7f7e4b",
+  "stockSettings": {
+    "url": "https://drive.usercontent.google.com/download?id=1zypaVYjZ8iJ5RqvPDc-JaxonY4LyPAyz&export=download&confirm=t",
+    "sha256": "79216a2061015ea60d231c8e581e341f3f58fafe63510661d0dc57ca58f6a824"
+  }
 }
