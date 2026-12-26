@@ -558,11 +558,8 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
   /// How far each tile has grown: 1 = selected.
   List<double> _weights() {
     final p = _kSelectCurve(_select.value);
-    return [for (var i = 0; i < _slots.length; i++) math.max(0, _grown(i) + ((i == _selected ? 1 : 0) - _grown(i)) * p)];
+    return [for (var i = 0; i < kDockSlots.length; i++) math.max(0, _grown(i) + ((i == _selected ? 1 : 0) - _grown(i)) * p)];
   }
-
-  /// The dock slots shown now (positions in [kDockSlots]).
-  List<int> _slots = const [0, 1, 2, 3];
 
   @override
   Widget build(BuildContext context) {
@@ -596,13 +593,6 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     // Kept until the poster has faded away.
     if (promos.isNotEmpty) _promos = promos;
     final besidePromo = _place == ScenePlace.besidePromo;
-    _slots = settings.youtubeOnly ? const [0] : const [0, 1, 2, 3];
-    if (_selected >= _slots.length) {
-      _selected = 0;
-      _from = const [1, 0, 0, 0];
-      // The app under focus was just hidden (new guest, only YouTube): select the first one.
-      if (!_welcome) WidgetsBinding.instance.addPostFrameCallback((_) => _firstTileFocus.requestFocus());
-    }
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (_, __) {
@@ -685,8 +675,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
                                     repaint: Listenable.merge([_reveal, _select]),
                                     seconds: () => _secs,
                                     weights: _weights,
-                                    dock: _dock,
-                                    slots: _slots),
+                                    dock: _dock),
                               ),
                             ),
                           ),
@@ -724,7 +713,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
   /// The invisible, focusable part of the dock: the tiles themselves are painted.
   Widget _dockButtons(AmadiSettings settings) {
     final apps = context.watch<AppsService>().applications;
-    final places = DockSheet.layout([for (var i = 0; i < _slots.length; i++) i == 0 ? 1 : 0], place: _place);
+    final places = DockSheet.layout([for (var i = 0; i < kDockSlots.length; i++) i == 0 ? 1 : 0], place: _place);
     return Stack(children: [
       if (_place == ScenePlace.besidePromo)
         Focus(
@@ -736,7 +725,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
           onKeyEvent: (_, event) => _onPosterKey(event),
           child: const SizedBox(),
         ),
-      for (var i = 0; i < _slots.length; i++)
+      for (var i = 0; i < kDockSlots.length; i++)
         Positioned.fromRect(
           rect: places[i],
           child: Focus(
@@ -747,8 +736,8 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
             onKeyEvent: (_, event) => _onTileKey(i, event, apps, settings),
             child: Semantics(
               button: true,
-              label: kDockSlots[_slots[i]].label,
-              child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => _open(kDockSlots[_slots[i]], apps, settings)),
+              label: kDockSlots[i].label,
+              child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => _open(kDockSlots[i], apps, settings)),
             ),
           ),
         ),
@@ -759,7 +748,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     if (event is KeyUpEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
     if (key == LogicalKeyboardKey.arrowRight) {
-      if (i < _slots.length - 1) {
+      if (i < kDockSlots.length - 1) {
         _tileFocus[i + 1].requestFocus();
       } else if (_place == ScenePlace.besidePromo) {
         _posterFocus.requestFocus();
@@ -774,7 +763,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     if (key == LogicalKeyboardKey.arrowUp || key == LogicalKeyboardKey.arrowDown) return KeyEventResult.handled;
     if (event is KeyDownEvent &&
         _okKeys.contains(key)) {
-      _open(kDockSlots[_slots[i]], apps, settings);
+      _open(kDockSlots[i], apps, settings);
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
@@ -799,7 +788,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
       if (_posterFull) {
         _poster.currentState?.step(key == LogicalKeyboardKey.arrowRight ? 1 : -1);
       } else if (key == LogicalKeyboardKey.arrowLeft) {
-        _tileFocus[_slots.length - 1].requestFocus();
+        _tileFocus[kDockSlots.length - 1].requestFocus();
       }
       return KeyEventResult.handled;
     }
@@ -844,7 +833,8 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     if (mounted) _firstTileFocus.requestFocus();
   }
 
-  /// Staff type the passcode on the remote's number keys while on the home screen.
+  /// Codes typed on the remote's number keys while on the home screen: the settings
+  /// passcode, or [kWelcomeCode] to show the welcome again.
   String _typed = '';
   DateTime _lastDigit = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -863,6 +853,9 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     if (_typed == kSettingsPasscode) {
       _typed = '';
       _openSettings();
+    } else if (_typed == kWelcomeCode) {
+      _typed = '';
+      _showWelcome();
     }
     return true;
   }

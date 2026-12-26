@@ -135,6 +135,43 @@ void main() {
       expect(find.textContaining('is not installed on this TV'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
+      // 0000 shows the welcome again; three zeros or a mix of numbers don't.
+      Future<void> type(String digits) async {
+        for (final d in digits.split('')) {
+          await tester.sendKeyEvent(d == '0' ? LogicalKeyboardKey.digit0 : LogicalKeyboardKey.digit2);
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+      }
+
+      await type('0002');
+      await settle(3);
+      expect(info().seconds(), still);
+      await type('0000');
+      await settle(3);
+      expect(info().seconds(), 0);
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await settle(60);
+      expect(info().seconds(), still);
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'amadi-dock-0');
+
+      // 2580 still opens the settings.
+      for (final k in [LogicalKeyboardKey.digit2, LogicalKeyboardKey.digit5, LogicalKeyboardKey.digit8, LogicalKeyboardKey.digit0]) {
+        await tester.sendKeyEvent(k);
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      await settle(10);
+      expect(find.text('Hotel settings'), findsOneWidget);
+      expect(find.text('Show only YouTube'), findsNothing);
+      await tester.scrollUntilVisible(find.text('Amadi TV launcher'), 200, scrollable: find.byType(Scrollable).first);
+      expect(find.text('About and updates'), findsOneWidget);
+      expect(find.text('Updates'), findsNothing);
+      Navigator.of(tester.element(find.text('Hotel settings'))).pop();
+      await settle(10);
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'amadi-dock-0');
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await settle(5);
+
       // With AMADI_FRAMES=<folder>, the screen is also saved there as a picture.
       Future<void> save(String what) async {
         final dir = Platform.environment['AMADI_FRAMES'];

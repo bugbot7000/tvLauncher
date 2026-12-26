@@ -27,6 +27,8 @@ const List<DockSlot> kDockSlots = [
 const String kDefaultAppsManifestId = '1dB21sV_ZEcecWgwYkmmAsIOyqGG-AeU_';
 
 const String kSettingsPasscode = '2580';
+/// Typed on the home screen, shows the welcome screen again. As long as [kSettingsPasscode].
+const String kWelcomeCode = '0000';
 /// Google script (web app) that adds a TV's model, MAC addresses and room to the "TVs" tab.
 const String kDefaultTvListUrl =
     'https://script.google.com/macros/s/AKfycbwDiQi-qombK52wT1SsEUHcg_MLTn3O0540AVdUyKMLUo3myMhYRhOAbVhTBQSs6dAlwg/exec';
@@ -142,13 +144,6 @@ class AmadiSettings extends ChangeNotifier {
   bool get welcomeMotion => _prefs.getBool('amadi_welcome_motion') ?? true;
   Future<void> setWelcomeMotion(bool v) async {
     await _prefs.setBool('amadi_welcome_motion', v);
-    notifyListeners();
-  }
-
-  /// Hides Apple TV, Prime Video and JioHotstar from the dock.
-  bool get youtubeOnly => _prefs.getBool('amadi_youtube_only') ?? false;
-  Future<void> setYoutubeOnly(bool v) async {
-    await _prefs.setBool('amadi_youtube_only', v);
     notifyListeners();
   }
 

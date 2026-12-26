@@ -908,7 +908,7 @@ class DockSheet {
     return out;
   }
 
-  void paint(Canvas canvas, double s, List<int> slots, List<double> weights) {
+  void paint(Canvas canvas, double s, List<double> weights) {
     if (s <= 0) _prime(canvas, image);
     if (s <= 1.02) return;
     // All apps arrive the same size with equal gaps; then the selected one grows and
@@ -935,7 +935,7 @@ class DockSheet {
       final useSmall = (w - small.width * size).abs() < .01, scale = useSmall ? 1.0 : w / (big.width * size);
       // Tiles rest at (0, 0) in their sheet, and turn around their middle.
       final middle = Offset(r.width, r.height) / 2 / scale;
-      batch.add((useSmall ? _small : _big)[slots[i]],
+      batch.add((useSmall ? _small : _big)[i],
           move: r.center - middle, pivot: middle, scale: scale, turn: turn, color: _kWhite.withValues(alpha: _part(u, 0, .22)));
     }
     batch.draw(canvas, image);
@@ -946,13 +946,12 @@ class SceneDockPainter extends CustomPainter {
   final double Function() seconds;
   final List<double> Function() weights;
   final DockSheet? dock;
-  final List<int> slots;
-  SceneDockPainter({required Listenable repaint, required this.seconds, required this.weights, required this.dock, required this.slots})
+  SceneDockPainter({required Listenable repaint, required this.seconds, required this.weights, required this.dock})
       : super(repaint: repaint);
 
   @override
-  void paint(Canvas canvas, Size size) => dock?.paint(canvas, seconds(), slots, weights());
+  void paint(Canvas canvas, Size size) => dock?.paint(canvas, seconds(), weights());
 
   @override
-  bool shouldRepaint(SceneDockPainter old) => old.dock != dock || old.slots.length != slots.length;
+  bool shouldRepaint(SceneDockPainter old) => old.dock != dock;
 }

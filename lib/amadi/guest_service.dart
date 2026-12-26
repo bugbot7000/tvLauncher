@@ -83,11 +83,10 @@ class GuestService extends ChangeNotifier {
       _emptyBefore = false;
       await settings.setCachedGuest(g?.name ?? '');
       await settings.setCachedGuestRoom(room);
-      // New guest or checkout: sign out of the streaming apps and show them all again.
+      // New guest or checkout: sign out of the streaming apps.
       // Case-insensitive, so a change in how names are capitalised isn't seen as a new guest.
       if (previous != null && previous.toLowerCase() != (g?.name ?? '').toLowerCase()) {
         AmadiBridge.signOutNow();
-        if (settings.youtubeOnly) await settings.setYoutubeOnly(false);
       }
       _setGuest(g, 'OK');
     } catch (e) {

@@ -8,7 +8,6 @@ import 'package:flauncher/providers/apps_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
-import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
 
 import 'amadi_bridge.dart';
@@ -169,7 +168,7 @@ class _AmadiSettingsPageState extends State<AmadiSettingsPage> with WidgetsBindi
     final latest = _update['latest'] ?? 0;
     final result = '${_update['result'] ?? ''}';
     final head = 'This TV: build $installed${latest is int && latest > 0 ? '  ·  latest released: $latest' : ''}';
-    return result.isEmpty ? '$head\nNew builds install automatically when the TV is turned on' : '$head\n$result';
+    return result.isEmpty ? '$head\nNew builds install automatically when the TV is turned on. Press OK to check now.' : '$head\n$result. Press OK to check now.';
   }
 
   Future<void> _loadNetwork() async {
@@ -214,17 +213,9 @@ class _AmadiSettingsPageState extends State<AmadiSettingsPage> with WidgetsBindi
     }
   }
 
-  String _version = '';
-
   Future<void> _loadOwner() async {
     final m = await AmadiBridge.ownerStatus();
     if (mounted) setState(() => _owner = m);
-    if (_version.isEmpty) {
-      try {
-        final info = await PackageInfo.fromPlatform();
-        if (mounted) setState(() => _version = '${info.version} (build ${info.buildNumber})');
-      } catch (_) {}
-    }
   }
 
   /// Unhides Android settings just long enough for staff to use it.
@@ -344,17 +335,11 @@ class _AmadiSettingsPageState extends State<AmadiSettingsPage> with WidgetsBindi
               ));
             },
           ),
-          SwitchListTile(
-            title: const Text('Show only YouTube'),
-            subtitle: const Text('Hides Apple TV, Prime Video and JioHotstar. Turns off by itself when the guest changes.'),
-            value: s.youtubeOnly,
-            onChanged: (v) => s.setYoutubeOnly(v),
-          ),
           if (widget.onShowWelcome != null)
             ListTile(
               leading: const Icon(Icons.waving_hand_outlined),
               title: const Text('Show welcome screen'),
-              subtitle: const Text('Plays the power-on greeting again'),
+              subtitle: const Text('Plays the power-on greeting again. Or press 0 four times on the home screen.'),
               focusColor: Colors.white24,
               onTap: widget.onShowWelcome,
             ),
@@ -403,8 +388,8 @@ class _AmadiSettingsPageState extends State<AmadiSettingsPage> with WidgetsBindi
           _section('System'),
           _row('Open Android settings', '', () => _openSystem(() => _channel.openSettings())),
           // "Remove device owner" is deliberately not offered here: removing it can only be done over ADB.
-          _section('Updates'),
-          _row('Launcher updates', _updateSummary(), () async {
+          _section('About and updates'),
+          _row('Amadi TV launcher', _updateSummary(), () async {
             ScaffoldMessenger.of(context)
                 .showSnackBar(const SnackBar(content: Text('Checking for a new build… the launcher restarts if it updates.')));
             final r = await AmadiBridge.updateNow();
@@ -412,13 +397,6 @@ class _AmadiSettingsPageState extends State<AmadiSettingsPage> with WidgetsBindi
             ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(r)));
             _loadUpdate();
           }),
-          _section('About'),
-          ListTile(
-            title: const Text('Amadi TV launcher version'),
-            subtitle: Text(_version.isEmpty ? '…' : _version),
-            focusColor: Colors.white24,
-            onTap: () {},
-          ),
           const SizedBox(height: 24),
         ],
       ),

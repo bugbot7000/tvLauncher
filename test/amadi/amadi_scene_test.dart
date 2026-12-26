@@ -53,7 +53,7 @@ class _Scene {
     c.translate(1784, 62);
     SceneNetworkPainter(wired: wired, online: online).paint(c, const Size(40, 40));
     c.restore();
-    SceneDockPainter(repaint: still, seconds: () => s, weights: () => weights, dock: dock, slots: const [0, 1, 2, 3]).paint(c, size);
+    SceneDockPainter(repaint: still, seconds: () => s, weights: () => weights, dock: dock).paint(c, size);
     return rec.endRecording().toImage(kStageW.toInt(), kStageH.toInt());
   }
 }
