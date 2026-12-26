@@ -33,7 +33,46 @@ public final class AmadiSelfAdb {
      * the key files at the same time (a half-written key can't be read later).
      */
     private static AdbKeyPair keys(Context c) throws Exception {
-        File dir = new File(c.getFilesDir(), "adbkey");
+        if (AmadiDataRepair.locked(c)) return keys(spareDir(c));
+        AdbKeyPair k = keys(new File(c.getFilesDir(), "adbkey"));
+        keepSpare(c);
+        return k;
+    }
+
+    static Dadb connect(Context c) throws Exception {
+        return Dadb.Companion.create("127.0.0.1", 5555, keys(c.getApplicationContext()));
+    }
+
+    /**
+     * A copy of the key in the app's second data folder, for when Android has locked the
+     * launcher out of the first one (see AmadiDataRepair). Same key, so the TV doesn't ask again.
+     */
+    private static File spareDir(Context c) {
+        return new File(c.createDeviceProtectedStorageContext().getFilesDir(), "adbkey");
+    }
+
+    private static void keepSpare(Context c) {
+        try {
+            File from = new File(c.getFilesDir(), "adbkey"), to = spareDir(c);
+            for (String n : new String[] {"adbkey", "adbkey.pub"}) {
+                File a = new File(from, n), b = new File(to, n);
+                if (b.exists() && b.length() == a.length() && b.lastModified() >= a.lastModified()) continue;
+                to.mkdirs();
+                File t = File.createTempFile(n, ".tmp", to);
+                try (java.io.InputStream in = new java.io.FileInputStream(a);
+                     java.io.OutputStream out = new java.io.FileOutputStream(t)) {
+                    byte[] buf = new byte[4096];
+                    int r;
+                    while ((r = in.read(buf)) > 0) out.write(buf, 0, r);
+                }
+                if (!t.renameTo(b)) t.delete();
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "no spare key", e);
+        }
+    }
+
+    private static AdbKeyPair keys(File dir) throws Exception {
         if (!dir.exists()) dir.mkdirs();
         File priv = new File(dir, "adbkey");
         File pub = new File(dir, "adbkey.pub");
@@ -68,7 +107,7 @@ public final class AmadiSelfAdb {
         synchronized (LOCK) {
             Dadb dadb = null;
             try {
-                dadb = Dadb.Companion.create("127.0.0.1", 5555, keys(c.getApplicationContext()));
+                dadb = connect(c);
                 AdbShellResponse r = dadb.shell(command);
                 lastOk = true;
                 lastError = "";
@@ -95,7 +134,7 @@ public final class AmadiSelfAdb {
         synchronized (LOCK) {
             Dadb dadb = null;
             try {
-                dadb = Dadb.Companion.create("127.0.0.1", 5555, keys(c.getApplicationContext()));
+                dadb = connect(c);
                 dadb.push(src, remotePath, 0644, src.lastModified());
                 lastOk = true;
                 lastError = "";
@@ -124,7 +163,7 @@ public final class AmadiSelfAdb {
         synchronized (KEEP_LOCK) {
             for (int attempt = 0; attempt < 2; attempt++) {
                 try {
-                    if (kept == null) kept = Dadb.Companion.create("127.0.0.1", 5555, keys(c.getApplicationContext()));
+                    if (kept == null) kept = connect(c);
                     return kept.shell(command).getAllOutput();
                 } catch (Throwable t) {
                     Log.w(TAG, "kept shell failed: " + command, t);

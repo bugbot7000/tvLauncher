@@ -424,6 +424,9 @@ public class MainActivity extends FlutterActivity {
     }
 
     private boolean launchActivityFromAction(String action) {
+        // Onwa TVs: Android's settings instead of the maker's page, when installed.
+        Intent stock = AmadiStockSettings.screen(this, action);
+        if (stock != null && tryStartActivity(stock)) return true;
         return tryStartActivity(new Intent(action));
     }
 
@@ -738,8 +741,7 @@ public class MainActivity extends FlutterActivity {
         }
 
         // 2. Try standard WiFi settings
-        Intent wifiIntent = new Intent(Settings.ACTION_WIFI_SETTINGS);
-        if (tryStartActivity(wifiIntent)) {
+        if (launchActivityFromAction(Settings.ACTION_WIFI_SETTINGS)) {
             return true;
         }
 

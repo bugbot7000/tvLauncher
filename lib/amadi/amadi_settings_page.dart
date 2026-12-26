@@ -353,8 +353,6 @@ class _AmadiSettingsPageState extends State<AmadiSettingsPage> with WidgetsBindi
           // Not shown to staff: volume at power-on, quiet hours times, restaurant reminder, idle
           // turn-off and display zoom. Their values are in AmadiSettings.
           _section('This TV'),
-          _row('Staff remote PIN', s.staffPin.isEmpty ? '2580' : s.staffPin,
-              () => _editText('Staff remote PIN (digits; staff phones need it to control this TV)', s.staffPin, s.setStaffPin)),
           _row('Quiet hours volume limit', s.quietVolume.isEmpty ? 'Off' : s.quietVolume,
               () => _editText('Highest volume during quiet hours (empty = off)', s.quietVolume, s.setQuietVolume)),
           _row('Room number', s.roomNumber.isEmpty ? 'Not set' : s.roomNumber,

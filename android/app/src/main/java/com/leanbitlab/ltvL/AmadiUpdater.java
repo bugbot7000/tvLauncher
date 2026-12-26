@@ -64,7 +64,10 @@ public final class AmadiUpdater {
         synchronized (LOCK) {
             String r;
             try {
-                r = run(c, installNow);
+                JSONObject rel = new JSONObject(readText(RELEASE_URL + "?t=" + System.currentTimeMillis()));
+                r = run(c, rel);
+                // Not while an update is being installed: that ends this process.
+                if (r.startsWith("Up to date")) AmadiStockSettings.installIfNeeded(c, rel);
             } catch (Throwable t) {
                 r = "Check failed: " + t.getMessage();
             }
@@ -73,7 +76,7 @@ public final class AmadiUpdater {
         }
     }
 
-    private static String run(Context c, boolean installNow) throws Exception {
+    private static String run(Context c, JSONObject rel) throws Exception {
         File dir = c.getExternalFilesDir(null);
         if (dir == null) dir = c.getFilesDir();
         // Never keep update files around: the TVs have little free space.
@@ -81,7 +84,6 @@ public final class AmadiUpdater {
         File[] old = dir.listFiles((d, n) -> n.startsWith("amadi-update-"));
         if (old != null) for (File f : old) f.delete();
 
-        JSONObject rel = new JSONObject(readText(RELEASE_URL + "?t=" + System.currentTimeMillis()));
         int latest = rel.getInt("build");
         String url = rel.getString("url");
         String sha = rel.optString("sha256", "").toLowerCase();
@@ -113,7 +115,7 @@ public final class AmadiUpdater {
             // temporary copy that the shell deletes when it's done.
             String tmp = "/data/local/tmp/amadi_update.apk";
             String out = AmadiSelfAdb.shell(c, "cp '" + apk.getAbsolutePath() + "' " + tmp
-                    + " && (nohup sh -c 'pm install -r " + tmp + "; rm -f " + tmp + "' >/dev/null 2>&1 &) && echo started");
+                    + " && (nohup sh -c 'pm install -r " + tmp + "; sync; rm -f " + tmp + "' >/dev/null 2>&1 &) && echo started");
             if (out == null || !out.contains("started")) {
                 AmadiSelfAdb.shell(c, "rm -f " + tmp);
                 return "Install of build " + latest + " couldn't start: " + (out == null ? AmadiSelfAdb.lastError() : out.trim());
@@ -151,7 +153,7 @@ public final class AmadiUpdater {
         }
     }
 
-    private static void download(String url, File to) throws Exception {
+    static void download(String url, File to) throws Exception {
         HttpURLConnection con = open(url);
         try {
             if (con.getResponseCode() != 200) throw new Exception("download HTTP " + con.getResponseCode());
@@ -167,7 +169,7 @@ public final class AmadiUpdater {
         }
     }
 
-    private static String sha256(File f) throws Exception {
+    static String sha256(File f) throws Exception {
         MessageDigest md = MessageDigest.getInstance("SHA-256");
         try (InputStream in = new FileInputStream(f)) {
             byte[] buf = new byte[65536];

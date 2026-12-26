@@ -96,6 +96,9 @@ public class AmadiWifiService extends Service {
         // Some TVs switch Wi-Fi off after a cold boot: switch it back on.
         wifiOn = new AmadiWifiOn(this);
         wifiOn.start();
+        // Android has just re-linked the launcher's folder (boot or update): save that to disk now,
+        // so a power cut can't lock the launcher out of it.
+        new Thread(AmadiDataRepair::flush).start();
         // Picture and sound mode back to Standard at every power-on.
         pictureSound = new AmadiPictureSound(this);
         pictureSound.start();

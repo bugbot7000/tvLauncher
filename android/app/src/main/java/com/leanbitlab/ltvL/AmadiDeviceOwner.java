@@ -56,6 +56,7 @@ public final class AmadiDeviceOwner {
 
     /** Runs at launcher start, boot and screen-on. Safe to call often. */
     public static void onWake(Context c) {
+        AmadiDataRepair.repairIfLocked(c); // restarts the launcher if it had to repair
         // Sign-out now follows guest changes (handled in the launcher), so cancel
         // the old daily 11:30 alarm if one is still scheduled.
         try { cancelDailySignOut(c); } catch (Exception ignored) {}
