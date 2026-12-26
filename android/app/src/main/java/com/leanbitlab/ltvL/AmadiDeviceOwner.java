@@ -72,7 +72,8 @@ public final class AmadiDeviceOwner {
         try { grantSelf(c); } catch (Exception ignored) {}
         try { lockHome(c); } catch (Exception ignored) {}
         try { setSettingsHidden(c, true); } catch (Exception ignored) {}
-        // Wi-Fi is left entirely to Android: the launcher never removes, picks or forces networks.
+        // Wi-Fi networks are left to Android: the launcher never removes, picks or forces one.
+        // It only switches Wi-Fi back on when it's off (AmadiWifiOn).
     }
 
     /** The volume-cap service was removed; take it off the TV's accessibility list (keeps the TV's own). */
