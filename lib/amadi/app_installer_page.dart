@@ -39,7 +39,10 @@ class AppInstallerPage extends StatefulWidget {
   final bool closeWhenDone;
   /// Close even if something failed (power-on retries must not leave guests on this screen).
   final bool closeAlways;
-  const AppInstallerPage({super.key, this.closeWhenDone = false, this.closeAlways = false});
+  /// Not a screen: works unseen on the home screen and calls this when it's done.
+  /// Taking it away stops it after the file it is downloading.
+  final VoidCallback? unseen;
+  const AppInstallerPage({super.key, this.closeWhenDone = false, this.closeAlways = false, this.unseen});
 
   @override
   State<AppInstallerPage> createState() => _AppInstallerPageState();
@@ -73,6 +76,11 @@ class _AppInstallerPageState extends State<AppInstallerPage> {
   }
 
   Future<void> _run() async {
+    await _runOnce();
+    if (mounted) widget.unseen?.call();
+  }
+
+  Future<void> _runOnce() async {
     // Two installers at once used to download into the same folder and delete each
     // other's files ("file not found" for YouTube). Only one may run.
     _haveLock = await AmadiBridge.installerBegin();
@@ -110,7 +118,7 @@ class _AppInstallerPageState extends State<AppInstallerPage> {
       // At power-on (closeAlways) give up after about a minute without internet; when
       // staff start it, keep trying longer.
       manifest = await _withRetry(() async => jsonDecode(await _getText(driveDownloadUrl(manifestId))) as Map<String, dynamic>,
-          attempts: widget.closeAlways ? 3 : 30);
+          attempts: widget.closeAlways || widget.unseen != null ? 3 : 30);
     } catch (e) {
       setState(() {
         _headline = 'Could not download the app list. Check the Wi-Fi and try again.';
@@ -279,6 +287,7 @@ class _AppInstallerPageState extends State<AppInstallerPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.unseen != null) return const SizedBox();
     // Back always works: a guest must never be stuck on this screen (e.g. no Wi-Fi).
     return PopScope(
       canPop: true,

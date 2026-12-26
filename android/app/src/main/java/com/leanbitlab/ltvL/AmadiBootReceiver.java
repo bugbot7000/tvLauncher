@@ -40,16 +40,11 @@ public class AmadiBootReceiver extends BroadcastReceiver {
     }
 
     /**
-     * An update ends the launcher, and Onwa (CVTE) TVs then may show their own home screen.
+     * An update ends the launcher, and some TVs (Onwa) then may show their own home screen.
      * Only then open the launcher; a guest watching something is left alone.
      */
     private static void backFromMakersHome(Context c) {
         try { Thread.sleep(1500); } catch (InterruptedException ignored) {}
-        String front = AmadiSelfAdb.shell(c, "dumpsys activity activities | grep mResumedActivity");
-        if (front == null || !front.contains("com.cvte.tv.launcher")) return;
-        try {
-            c.startActivity(new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-        } catch (Exception ignored) {
-        }
+        AmadiHealth.backToOurHome(c);
     }
 }

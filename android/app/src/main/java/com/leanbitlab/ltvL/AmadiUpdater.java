@@ -27,6 +27,9 @@ public final class AmadiUpdater {
             "https://raw.githubusercontent.com/bugbot7000/tvLauncher/amadi/amadi-release.json";
     private static final Object LOCK = new Object();
 
+    /** The last check didn't end with the TV up to date: AmadiHealth tries again. */
+    static volatile boolean unfinished = false;
+
     private AmadiUpdater() {}
 
     private static SharedPreferences prefs(Context c) {
@@ -63,14 +66,16 @@ public final class AmadiUpdater {
     public static String check(Context c, boolean installNow) {
         synchronized (LOCK) {
             String r;
+            boolean done = false;
             try {
                 JSONObject rel = new JSONObject(readText(RELEASE_URL + "?t=" + System.currentTimeMillis()));
                 r = run(c, rel);
                 // Not while an update is being installed: that ends this process.
-                if (r.startsWith("Up to date")) AmadiStockSettings.installIfNeeded(c, rel);
+                if (r.startsWith("Up to date")) done = AmadiStockSettings.installIfNeeded(c, rel);
             } catch (Throwable t) {
                 r = "Check failed: " + t.getMessage();
             }
+            unfinished = !done;
             prefs(c).edit().putLong("lastCheck", System.currentTimeMillis()).putString("result", r).commit();
             return r;
         }
@@ -94,11 +99,12 @@ public final class AmadiUpdater {
 
         // Power-on can fire twice (boot + screen on): don't start the same install twice.
         if (p.getInt("installing", 0) == latest
-                && System.currentTimeMillis() - p.getLong("installingAt", 0) < 10 * 60 * 1000L) {
+                && Math.abs(System.currentTimeMillis() - p.getLong("installingAt", 0)) < 10 * 60 * 1000L) {
             return "Installing build " + latest;
         }
         // Room for the download plus the shell's temporary copy.
         long need = 2L * 40 * 1024 * 1024;
+        if (dir.getUsableSpace() < need || new File("/data").getUsableSpace() < need) AmadiHealth.freeSpace(c);
         if (dir.getUsableSpace() < need || new File("/data").getUsableSpace() < need) {
             return "Not enough free space for build " + latest;
         }
@@ -107,7 +113,7 @@ public final class AmadiUpdater {
         try {
             download(url, apk);
             if (sha.isEmpty() || !sha.equals(sha256(apk))) {
-                return "Build " + latest + " download didn't match its checksum; will retry at next power-on";
+                return "Build " + latest + " download didn't match its checksum; will try again";
             }
             // "pm install -r" replaces the launcher in one step: if anything goes wrong the TV
             // keeps the launcher it has. The launcher is never uninstalled first.

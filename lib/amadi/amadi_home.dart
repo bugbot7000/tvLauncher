@@ -141,7 +141,10 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     _wallFade = AnimationController(vsync: this, animationBehavior: AnimationBehavior.preserve, duration: const Duration(milliseconds: 2000), value: 1);
     _homeFade = AnimationController(vsync: this, animationBehavior: AnimationBehavior.preserve, duration: const Duration(milliseconds: 300), value: 1);
     HardwareKeyboard.instance.addHandler(_onAnyKey);
-    _idleCheck = Timer.periodic(const Duration(seconds: 20), (_) => _checkIdle());
+    _idleCheck = Timer.periodic(const Duration(seconds: 20), (_) {
+      _checkIdle();
+      _checkApps();
+    });
     _loadWall(0);
     _wallTimer = Timer.periodic(_kWallpaperInterval, (_) => _nextWall());
     _clock = Timer.periodic(const Duration(seconds: 5), (t) {
@@ -486,6 +489,37 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     });
   }
 
+  /// A streaming app that has gone missing is put back, unseen, while nobody uses the TV:
+  /// the home screen is in front and no button was pressed for 10 minutes.
+  bool _appsBusy = false;
+  int _appsTries = 0;
+  Duration _appsNext = Duration.zero;
+  static const _appsWait = [Duration(minutes: 15), Duration(hours: 1), Duration(hours: 3), Duration(hours: 6)];
+
+  Future<void> _checkApps() async {
+    bool quiet() =>
+        mounted &&
+        !_offWarning &&
+        !_appsBusy &&
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
+        (ModalRoute.of(context)?.isCurrent ?? true) &&
+        _mono.elapsed - _lastInputAt >= const Duration(minutes: 10) &&
+        _mono.elapsed >= _appsNext;
+    if (!quiet()) return;
+    var missing = false;
+    for (final slot in kDockSlots) {
+      if (await AmadiBridge.installedVersion(slot.package) == null) missing = true;
+    }
+    if (!quiet()) return;
+    if (!missing) {
+      _appsTries = 0;
+      _appsNext = _mono.elapsed + _appsWait.first;
+      return;
+    }
+    _appsNext = _mono.elapsed + _appsWait[math.min(_appsTries++, _appsWait.length - 1)];
+    setState(() => _appsBusy = true);
+  }
+
   void _cancelOffWarning() {
     _offTimer?.cancel();
     if (mounted && _offWarning) setState(() => _offWarning = false);
@@ -498,6 +532,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     if (state == AppLifecycleState.paused) {
       _cancelOffWarning();
       _front = false;
+      if (_appsBusy) setState(() => _appsBusy = false);
       _tellPromo(false);
       settings.setHomeVisible(false);
       PaintingBinding.instance.imageCache.clear();
@@ -707,6 +742,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
                 ),
               ),
               if (_offWarning) _offWarningPanel(),
+              if (_appsBusy) AppInstallerPage(unseen: () => setState(() => _appsBusy = false)),
             ]),
           ),
         ),

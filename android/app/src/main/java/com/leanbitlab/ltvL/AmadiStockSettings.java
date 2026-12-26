@@ -62,12 +62,12 @@ final class AmadiStockSettings {
         return c.getPackageManager().resolveActivity(i, 0) == null ? null : i;
     }
 
-    /** Downloads and installs the settings app if this TV needs it. Blocking. */
-    static void installIfNeeded(Context c, JSONObject release) {
+    /** Downloads and installs the settings app if this TV needs it. Blocking. False: try again later. */
+    static boolean installIfNeeded(Context c, JSONObject release) {
         if (Build.VERSION.SDK_INT != 28 || !installed(c, MAKER_SETTINGS)
-                || installed(c, AmadiDeviceOwner.TV_SETTINGS) || !systemHasTestKey(c)) return;
+                || installed(c, AmadiDeviceOwner.TV_SETTINGS) || !systemHasTestKey(c)) return true;
         JSONObject from = release.optJSONObject("stockSettings");
-        if (from == null) return;
+        if (from == null) return true;
         File dir = c.getExternalFilesDir(null);
         if (dir == null) dir = c.getCacheDir();
         File apk = new File(dir, "amadi-stock-settings.apk");
@@ -75,21 +75,23 @@ final class AmadiStockSettings {
         try {
             AmadiUpdater.download(from.getString("url"), apk);
             if (!from.getString("sha256").equalsIgnoreCase(AmadiUpdater.sha256(apk))) {
-                Log.w(TAG, "download didn't match its checksum; will retry at next power-on");
-                return;
+                Log.w(TAG, "download didn't match its checksum; will try again");
+                return false;
             }
             String err = AmadiSelfAdb.push(c, apk, tmp);
             if (err != null) {
                 Log.w(TAG, "copy failed: " + err);
-                return;
+                return false;
             }
             // Switched off straight away, like on the other room TVs: only the launcher's
             // settings page switches it on, so guests can't get into it.
             String out = AmadiSelfAdb.shell(c, "pm install -r " + tmp + "; pm disable-user --user 0 "
                     + AmadiDeviceOwner.TV_SETTINGS + "; sync");
             Log.i(TAG, "install: " + (out == null ? AmadiSelfAdb.lastError() : out.trim()));
+            return installed(c, AmadiDeviceOwner.TV_SETTINGS);
         } catch (Throwable t) {
-            Log.w(TAG, "failed; will retry at next power-on", t);
+            Log.w(TAG, "failed; will try again", t);
+            return false;
         } finally {
             AmadiSelfAdb.shell(c, "rm -f " + tmp);
             apk.delete();
