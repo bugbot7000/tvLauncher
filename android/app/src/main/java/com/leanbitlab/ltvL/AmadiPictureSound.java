@@ -99,37 +99,40 @@ final class AmadiPictureSound {
      * few seconds. 99 marks "not copied yet": it is written while the app is stopped, so the
      * service never sees it as a change.
      *
-     * picture_mode 7 = Standard (5 and 6 are Dolby Vision, left alone), sound_style 1 = Standard.
-     * picture_mode_dolby is written by the service with the mode the TV really uses.
+     * With little memory free Android kills the settings app again within seconds, so the
+     * change is written straight after the copy, without waiting for the broadcast to finish.
+     * Each round starts by reading the real modes, so a round after a change also checks it.
+     *
+     * picture_mode 7 = Standard (5, 6 and 12 are Dolby Vision, left alone), sound_style 1 = Standard.
      */
     private static final String MTK_SCRIPT =
             "P=com.android.tv.settings; G='settings get global'; S='settings put global'\n"
             + "front() { dumpsys activity activities | grep mResumedActivity | grep -q $P/; }\n"
-            + "if front; then echo 'ok: skipped, TV settings are open'; exit; fi\n"
-            + "pm disable-user --user 0 $P >/dev/null 2>&1\n"
-            + "$S picture_mode 99; $S picture_mode_dolby 99; $S sound_style 99\n"
-            + "pm enable $P >/dev/null 2>&1\n"
-            + "am broadcast -n \"" + MTK_STARTER + "\" >/dev/null 2>&1\n"
-            + "i=0; while [ $i -lt 30 ]; do\n"
-            + "  p=$($G picture_mode); d=$($G picture_mode_dolby); s=$($G sound_style)\n"
-            + "  [ $p != 99 ] && [ $d != 99 ] && [ $s != 99 ] && break\n"
-            + "  sleep 1; i=$((i+1))\n"
+            + "off() { pm disable-user --user 0 $P >/dev/null 2>&1; }\n"
+            + "R='failed:'; n=0\n"
+            + "while [ $n -lt 5 ]; do\n"
+            + "  n=$((n+1))\n"
+            + "  if front; then echo \"ok: stopped, TV settings are open. $R\"; exit; fi\n"
+            + "  off\n"
+            + "  $S picture_mode 99; $S sound_style 99\n"
+            + "  pm enable $P >/dev/null 2>&1\n"
+            + "  am broadcast -n \"" + MTK_STARTER + "\" >/dev/null 2>&1 &\n"
+            + "  i=0; while [ $i -lt 60 ]; do\n"
+            + "    p=$($G picture_mode); s=$($G sound_style)\n"
+            + "    [ \"$p\" != 99 ] && [ \"$s\" != 99 ] && break\n"
+            + "    sleep 0.2; i=$((i+1))\n"
+            + "  done\n"
+            + "  R=\"$R [picture $p sound $s]\"\n"
+            + "  [ \"$p\" = 99 ] || [ \"$s\" = 99 ] && continue\n"
+            + "  same=1\n"
+            + "  case $p in 5|6|7|12) ;; *) $S picture_mode 7; same=0 ;; esac\n"
+            + "  [ \"$s\" = 1 ] || { $S sound_style 1; same=0; }\n"
+            + "  if [ $same = 1 ]; then R=\"ok: ${R#failed:}\"; break; fi\n"
+            + "  sleep 2\n"
             + "done\n"
-            + "if [ $i -ge 30 ]; then\n"
-            + "  R=\"failed: no answer, picture $p/$d sound $s\"\n"
-            + "else\n"
-            + "  sleep 2; R=ok\n"
-            + "  case $p in 5|6|7) ;; *)\n"
-            + "    $S picture_mode 7; sleep 3\n"
-            + "    [ \"$($G picture_mode_dolby)\" = 7 ] || R=failed ;;\n"
-            + "  esac\n"
-            + "  [ $s = 1 ] || { $S sound_style 1; sleep 2; }\n"
-            + "  R=\"$R: was picture $p sound $s, now picture $($G picture_mode)/$($G picture_mode_dolby) sound $($G sound_style)\"\n"
-            + "fi\n"
-            + "front || pm disable-user --user 0 $P >/dev/null 2>&1\n"
+            + "front || off\n"
             // Never leave the marker behind.
             + "[ \"$($G picture_mode)\" = 99 ] && $S picture_mode 7\n"
-            + "[ \"$($G picture_mode_dolby)\" = 99 ] && $S picture_mode_dolby 7\n"
             + "[ \"$($G sound_style)\" = 99 ] && $S sound_style 1\n"
             + "echo \"$R\"\n";
 

@@ -28,7 +28,7 @@ const String kDefaultAppsManifestId = '1dB21sV_ZEcecWgwYkmmAsIOyqGG-AeU_';
 
 /// Typed on the home screen, opens the hotel settings.
 const String kSettingsPasscode = '580';
-/// The code before build 115. It ends in the new one, but must not open the settings.
+/// The code before December 26, 2026. It ends in the new one, but must not open the settings.
 const String kOldSettingsPasscode = '2580';
 /// Typed on the home screen, shows the welcome screen again.
 const String kWelcomeCode = '0000';
