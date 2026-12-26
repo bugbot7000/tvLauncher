@@ -14,8 +14,12 @@
 package com.omeda.arc;
 
 import android.app.ActivityManager;
+import android.app.AlarmManager;
+import android.app.PendingIntent;
 import android.content.Context;
+import android.content.Intent;
 import android.os.Process;
+import android.os.SystemClock;
 import android.system.Os;
 import android.system.OsConstants;
 import android.util.Log;
@@ -101,8 +105,17 @@ final class AmadiDataRepair {
         throw new Exception("ADB didn't come back as root");
     }
 
-    /** Ends all of the launcher's processes; Android starts the home screen and services again. */
+    /**
+     * Ends all of the launcher's processes. Android starts the services again, but may go back
+     * to the TV maker's own home screen, so the launcher is set to open again a moment later.
+     */
     private static void restart(Context c) {
+        AlarmManager alarms = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
+        if (alarms != null) {
+            Intent home = new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            alarms.set(AlarmManager.ELAPSED_REALTIME, SystemClock.elapsedRealtime() + 2000,
+                    PendingIntent.getActivity(c, 0, home, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
+        }
         ActivityManager am = (ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE);
         if (am != null && am.getRunningAppProcesses() != null) {
             for (ActivityManager.RunningAppProcessInfo p : am.getRunningAppProcesses()) {
