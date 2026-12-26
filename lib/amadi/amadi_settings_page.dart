@@ -15,6 +15,7 @@ import 'app_installer_page.dart';
 import 'amadi_home.dart' show resolveDockApp;
 import 'amadi_settings.dart';
 import 'guest_service.dart';
+import 'promo_service.dart';
 import 'tv_list.dart';
 import 'weather_service.dart';
 
@@ -343,6 +344,13 @@ class _AmadiSettingsPageState extends State<AmadiSettingsPage> with WidgetsBindi
               focusColor: Colors.white24,
               onTap: widget.onShowWelcome,
             ),
+          SwitchListTile(
+            secondary: const Icon(Icons.campaign_outlined),
+            title: const Text('Test promo'),
+            subtitle: const Text('Shows a sample promo on this TV only. Turns off by itself after 30 minutes.'),
+            value: context.watch<PromoService>().testing,
+            onChanged: (on) => context.read<PromoService>().setTest(on),
+          ),
           ListTile(
             leading: const Icon(Icons.system_update_alt),
             title: const Text('Install / update apps'),

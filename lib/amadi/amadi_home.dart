@@ -349,7 +349,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
       final c = newClock ? await ClockSheet.make(clock, k, place) : null;
       final n = newInfo ? await InfoSheet.make(info, k, place) : null;
       final d = newDock ? await _makeDock(k, place) : null;
-      final fade = moves && _dock != null && _reveal.value > 0;
+      final fade = moves && _dock != null;
       if (fade && mounted) await _homeFade.reverse();
       if (!mounted) {
         g?.dispose();
@@ -630,7 +630,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     // Kept until the poster has faded away.
     if (promos.isNotEmpty) _promos = promos;
     final besidePromo = _place == ScenePlace.besidePromo;
-    final promoOn = besidePromo && promos.isNotEmpty && !_welcome && _front && !_posterFull && !_offWarning && (ModalRoute.isCurrentOf(context) ?? true);
+    final promoOn = besidePromo && promos.isNotEmpty && _front && !_posterFull && !_offWarning && (ModalRoute.isCurrentOf(context) ?? true);
     WidgetsBinding.instance.addPostFrameCallback((_) => _tellPromo(promoOn));
     return PopScope(
       canPop: false,
@@ -724,11 +724,9 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
                                   child: PromoPoster(
                                     key: _poster,
                                     promos: _promos,
-                                    active: !_welcome && _front && !_offWarning && (ModalRoute.isCurrentOf(context) ?? true),
+                                    active: _front && !_offWarning && (ModalRoute.isCurrentOf(context) ?? true),
                                     selected: _posterSelected,
                                     full: _posterFull,
-                                    reveal: _reveal,
-                                    seconds: () => _secs,
                                     onTap: _togglePoster,
                                   ),
                                 ),

@@ -47,6 +47,24 @@ void main() {
   });
   tearDown(() => dir.deleteSync(recursive: true));
 
+  test('the test promo takes the place of the real ones until it is switched off', () async {
+    promos = [promo('a', -10, null)];
+    await run(() async {
+      final s = make();
+      await s.refresh();
+      await s.setTest(true);
+      expect(s.testing, isTrue);
+      expect(shown(s), ['Dinner by the sea']);
+      expect(s.current.single.file.lengthSync(), greaterThan(1000));
+      await s.refresh(); // the portal's list doesn't take it away
+      expect(shown(s), ['Dinner by the sea']);
+      await s.setTest(false);
+      expect(s.testing, isFalse);
+      expect(shown(s), ['Promo a']);
+      s.dispose();
+    });
+  });
+
   test('downloads future promos too, and shows each only inside its times', () async {
     promos = [promo('a', -10, 5), promo('b', 10, null, kind: 'video')];
     await run(() async {

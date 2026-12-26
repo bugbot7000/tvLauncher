@@ -1,6 +1,6 @@
 /*
  * Amadi additions to Arc Launcher (GPL-3.0-or-later).
- * The tall promo on the right of the home screen, and the same promo on the full screen.
+ * The tall promo on the right of the welcome and home screens, and the same promo on the full screen.
  *
  * At most one video is open at any time, and none while an app is in front: these TVs
  * have few video decoders and little memory.
@@ -43,16 +43,13 @@ class _Slide {
 class PromoPoster extends StatefulWidget {
   final List<Promo> promos;
 
-  /// Whether it may play now: on the home screen, with nothing in front.
+  /// Whether it may play now: on the welcome or home screen, with nothing in front.
   final bool active;
 
   /// Selected with the remote.
   final bool selected;
   final bool full;
 
-  /// The welcome to home animation, and the seconds since it started.
-  final Animation<double> reveal;
-  final double Function() seconds;
   final VoidCallback onTap;
   const PromoPoster(
       {super.key,
@@ -60,8 +57,6 @@ class PromoPoster extends StatefulWidget {
       required this.active,
       required this.selected,
       required this.full,
-      required this.reveal,
-      required this.seconds,
       required this.onTap});
 
   @override
@@ -286,64 +281,52 @@ class PromoPosterState extends State<PromoPoster> with SingleTickerProviderState
     final top = _top, under = _under, full = widget.full;
     if (top == null) return const SizedBox();
     const time = Duration(milliseconds: 320), curve = Curves.easeInOutCubic;
-    return AnimatedBuilder(
-      animation: widget.reveal,
-      builder: (_, child) {
-        final p = posterBreeze(widget.seconds());
-        return Opacity(
-          opacity: p.alpha,
-          child: Transform.translate(
-              offset: p.move,
-              child: Transform.rotate(angle: p.turn, origin: _kBox.center - const Offset(kStageW / 2, kStageH / 2), child: child)),
-        );
-      },
-      child: Stack(children: [
-        if (widget.promos.length > 1 && !full)
-          Positioned(
-            left: _kBox.left,
-            width: _kBox.width,
-            top: 1040,
-            child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-              for (final p in widget.promos)
-                Container(
-                  width: p.id == top.promo.id ? 30 : 10,
-                  height: 10,
-                  margin: const EdgeInsets.symmetric(horizontal: 5),
-                  decoration:
-                      BoxDecoration(color: p.id == top.promo.id ? _kYellow : const Color(0x80FFFFFF), borderRadius: BorderRadius.circular(5)),
-                ),
-            ]),
-          ),
-        if (widget.selected && !full)
-          Positioned.fromRect(
-            rect: _kBox.inflate(11),
-            child: DecoratedBox(
-                decoration: BoxDecoration(border: Border.all(color: Colors.white, width: 5), borderRadius: BorderRadius.circular(40))),
-          ),
-        AnimatedPositioned.fromRect(
-          rect: full ? const Rect.fromLTWH(0, 0, kStageW, kStageH) : _kBox,
-          duration: time,
-          curve: curve,
-          child: GestureDetector(
-            onTap: widget.onTap,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(full ? 0 : 30),
-              child: ColoredBox(
-                color: Colors.black,
-                child: Stack(fit: StackFit.expand, children: [
-                  if (under != null) _layer(under),
-                  FadeTransition(opacity: _fade, child: _layer(top)),
-                  // The thin gold edge of the message cards.
-                  if (!full)
-                    DecoratedBox(
-                        decoration: BoxDecoration(
-                            border: Border.all(color: const Color(0x66F3D9A4), width: 2), borderRadius: BorderRadius.circular(30))),
-                ]),
+    return Stack(children: [
+      if (widget.promos.length > 1 && !full)
+        Positioned(
+          left: _kBox.left,
+          width: _kBox.width,
+          top: 1040,
+          child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            for (final p in widget.promos)
+              Container(
+                width: p.id == top.promo.id ? 30 : 10,
+                height: 10,
+                margin: const EdgeInsets.symmetric(horizontal: 5),
+                decoration:
+                    BoxDecoration(color: p.id == top.promo.id ? _kYellow : const Color(0x80FFFFFF), borderRadius: BorderRadius.circular(5)),
               ),
+          ]),
+        ),
+      if (widget.selected && !full)
+        Positioned.fromRect(
+          rect: _kBox.inflate(11),
+          child: DecoratedBox(
+              decoration: BoxDecoration(border: Border.all(color: Colors.white, width: 5), borderRadius: BorderRadius.circular(40))),
+        ),
+      AnimatedPositioned.fromRect(
+        rect: full ? const Rect.fromLTWH(0, 0, kStageW, kStageH) : _kBox,
+        duration: time,
+        curve: curve,
+        child: GestureDetector(
+          onTap: widget.onTap,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(full ? 0 : 30),
+            child: ColoredBox(
+              color: Colors.black,
+              child: Stack(fit: StackFit.expand, children: [
+                if (under != null) _layer(under),
+                FadeTransition(opacity: _fade, child: _layer(top)),
+                // The thin gold edge of the message cards.
+                if (!full)
+                  DecoratedBox(
+                      decoration: BoxDecoration(
+                          border: Border.all(color: const Color(0x66F3D9A4), width: 2), borderRadius: BorderRadius.circular(30))),
+              ]),
             ),
           ),
         ),
-      ]),
-    );
+      ),
+    ]);
   }
 }

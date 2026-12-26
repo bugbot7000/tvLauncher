@@ -86,12 +86,6 @@ const double _degree = math.pi / 180;
 /// When the breeze brings something that rests at [x]: from left to right, the top first.
 double _breezeAt(double x, [double later = 0]) => .68 + x / kStageW * .4 + later;
 
-/// The promo poster on its way in, [s] seconds after the button press.
-({Offset move, double turn, double alpha}) posterBreeze(double s) {
-  final u = s - _breezeAt(1570), left = 1 - _spring(u, 6.4, 5);
-  return (move: Offset(-250 * left, 0), turn: -3 * _degree * left, alpha: _part(u, 0, .34));
-}
-
 // ==================================================================== sheets
 
 /// One piece of a sheet: where it is in the picture and where it rests on the stage.
@@ -420,9 +414,9 @@ class GreetingSheet {
 
     // Long names shrink to fit.
     var w = _widthOf('Dear ', roman(109)) + _widthOf(words.name, italic(109)) + _widthOf(',', roman(109));
-    final d = s._size0 = 109 * math.min(1, _kMaxWidth / w);
+    final d = s._size0 = 109 * math.min(1, place.maxWidth / w);
     w *= d / 109;
-    var x = (kStageW - w) / 2;
+    var x = place.centre - w / 2;
     final x0 = x + _widthOf('Dear ', roman(d));
     s._centre0 = Offset(x0 + _widthOf(words.name, italic(d)) / 2, _dearTop + _dearH / 2);
     s._dear = !hasName
@@ -443,9 +437,10 @@ class GreetingSheet {
       s._name1 = _phrase(b, words.name, italic(g), x1, _hiTop, _hiH, pad: 24);
     }
     const welcome = 'Welcome to Amadi Beach Front Resort', press = 'Press any button to continue';
-    s._welcome = _glyphs(b, welcome, roman(65), (kStageW - _widthOf(welcome, roman(65))) / 2, _welTop, _welH);
+    final double wel = 65 * math.min(1.0, place.maxWidth / _widthOf(welcome, roman(65)));
+    s._welcome = _glyphs(b, welcome, roman(wel), place.centre - _widthOf(welcome, roman(wel)) / 2, _welTop, _welH);
     final small = _style(_kSans, 28, color: const Color(0xD0FFFFFF));
-    s._press = _phrase(b, press, small, (kStageW - _widthOf(press, small)) / 2, 951, 39);
+    s._press = _phrase(b, press, small, place.centre - _widthOf(press, small) / 2, 951, 39);
     s.image = await b.bake();
     return s;
   }

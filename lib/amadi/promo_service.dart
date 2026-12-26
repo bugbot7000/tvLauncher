@@ -1,6 +1,6 @@
 /*
  * Amadi additions to Arc Launcher (GPL-3.0-or-later).
- * Promos from the staff portal (TV promos): a tall photo or video on the home screen,
+ * Promos from the staff portal (TV promos): a tall photo or video on the welcome and home screens,
  * shown between two times.
  *
  * Everything the portal lists is downloaded straight away, also promos that start later,
@@ -12,6 +12,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
@@ -99,9 +100,39 @@ class PromoService extends ChangeNotifier {
     if (!_disposed) _poll = Timer(Duration(seconds: 2 + Random().nextInt(20)), refresh);
   }
 
+  // ---------- a sample promo, switched on in the hotel settings to see how it looks ----------
+  static const testTime = Duration(minutes: 30);
+  Promo? _test;
+  Timer? _testEnd;
+  bool get testing => _test != null;
+
+  /// On this TV only, instead of the real promos. Goes off by itself after [testTime], or when
+  /// the TV restarts, so it can't be left on for a guest.
+  Future<void> setTest(bool on) async {
+    _testEnd?.cancel();
+    if (on) {
+      try {
+        final file = File('${(await _folder()).path}/promo-test.jpg');
+        await file.writeAsBytes(Uint8List.sublistView(await rootBundle.load('assets/home/Test_promo.jpg')), flush: true);
+        if (_disposed) return;
+        _test = Promo(
+            id: 'test', video: false, size: 0, title: 'Dinner by the sea', line: 'Restaurant, dial 77', start: 0, end: null, file: file, small: file);
+        _testEnd?.cancel();
+        _testEnd = Timer(testTime, () => setTest(false));
+      } catch (_) {
+        // No space: it stays off.
+      }
+    } else {
+      _test = null;
+    }
+    _update();
+    if (!_disposed) notifyListeners(); // the switch, also when the promo list is the same
+  }
+
   @override
   void dispose() {
     _disposed = true;
+    _testEnd?.cancel();
     _poll?.cancel();
     _edge?.cancel();
     super.dispose();
@@ -236,9 +267,10 @@ class PromoService extends ChangeNotifier {
   void _update() {
     if (_disposed) return;
     final now = _clock().millisecondsSinceEpoch + _behind, sure = _notBefore == null || now >= _notBefore!;
-    final next = [
+    final test = _test, next = [
+      if (test != null) test,
       for (final p in _all)
-        if (sure && _ready.contains(p.id) && p.onAt(now)) p
+        if (test == null && sure && _ready.contains(p.id) && p.onAt(now)) p
     ];
     _edge?.cancel();
     final edges = [
