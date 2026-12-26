@@ -10,6 +10,7 @@
  *
  * Downloads resume after a Wi-Fi drop, so a weak connection is slow, not broken.
  */
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -34,15 +35,19 @@ class _AppJob {
   _AppJob(this.package, this.label, this.version, this.files);
 }
 
+/// An app being put back in the background, for the settings page.
+typedef AppProgress = ({String label, String status, double progress, bool failed});
+
 class AppInstallerPage extends StatefulWidget {
+  /// What the unseen installer is doing now: the apps that were missing. Empty when it isn't running.
+  static final background = ValueNotifier<List<AppProgress>>(const []);
+
   /// Close by itself when everything is installed (used after the setup script).
   final bool closeWhenDone;
-  /// Close even if something failed (power-on retries must not leave guests on this screen).
-  final bool closeAlways;
-  /// Not a screen: works unseen on the home screen and calls this when it's done.
+  /// Not a screen: installs only missing apps, unseen on the home screen, and calls this when done.
   /// Taking it away stops it after the file it is downloading.
   final VoidCallback? unseen;
-  const AppInstallerPage({super.key, this.closeWhenDone = false, this.closeAlways = false, this.unseen});
+  const AppInstallerPage({super.key, this.closeWhenDone = false, this.unseen});
 
   @override
   State<AppInstallerPage> createState() => _AppInstallerPageState();
@@ -62,7 +67,13 @@ class _AppInstallerPageState extends State<AppInstallerPage> {
   // The screen can now be left while work is still running; ignore updates after that.
   @override
   void setState(VoidCallback fn) {
-    if (mounted) super.setState(fn);
+    if (!mounted) return;
+    super.setState(fn);
+    if (widget.unseen == null || !_haveLock) return;
+    AppInstallerPage.background.value = [
+      for (final j in _jobs)
+        if (j.status != 'Up to date') (label: j.label, status: j.status, progress: j.progress, failed: j.failed)
+    ];
   }
 
   bool _haveLock = false;
@@ -70,13 +81,18 @@ class _AppInstallerPageState extends State<AppInstallerPage> {
   @override
   void dispose() {
     AmadiBridge.wifiHighPerf(false);
+    if (widget.unseen != null) _clearBackground();
     // The lock is released when the run itself ends (it keeps going if the screen is
     // closed with Back), never here: a second installer must not start meanwhile.
     super.dispose();
   }
 
+  /// After this frame: the settings page may be on screen, and can't be told while this one is going.
+  void _clearBackground() => scheduleMicrotask(() => AppInstallerPage.background.value = const []);
+
   Future<void> _run() async {
     await _runOnce();
+    if (widget.unseen != null) _clearBackground();
     if (mounted) widget.unseen?.call();
   }
 
@@ -89,7 +105,7 @@ class _AppInstallerPageState extends State<AppInstallerPage> {
         _headline = 'Apps are already being installed on this TV.';
         _running = false;
       });
-      if (widget.closeAlways || widget.closeWhenDone) {
+      if (widget.closeWhenDone) {
         await Future<void>.delayed(const Duration(seconds: 2));
         if (mounted) Navigator.of(context).maybePop();
       }
@@ -115,19 +131,15 @@ class _AppInstallerPageState extends State<AppInstallerPage> {
     }
     Map<String, dynamic> manifest;
     try {
-      // At power-on (closeAlways) give up after about a minute without internet; when
+      // Unseen, give up soon without internet (the home screen tries again); when
       // staff start it, keep trying longer.
       manifest = await _withRetry(() async => jsonDecode(await _getText(driveDownloadUrl(manifestId))) as Map<String, dynamic>,
-          attempts: widget.closeAlways || widget.unseen != null ? 3 : 30);
+          attempts: widget.unseen != null ? 3 : 30);
     } catch (e) {
       setState(() {
         _headline = 'Could not download the app list. Check the Wi-Fi and try again.';
         _running = false;
       });
-      if (widget.closeAlways) {
-        await Future<void>.delayed(const Duration(seconds: 3));
-        if (mounted) Navigator.of(context).maybePop();
-      }
       return;
     }
     for (final a in (manifest['apps'] as List? ?? const [])) {
@@ -154,7 +166,8 @@ class _AppInstallerPageState extends State<AppInstallerPage> {
       // versionCode differs at all (older or newer), download only when it differs.
       final haveCode = int.tryParse(have ?? '');
       final wantCode = int.tryParse(job.version);
-      if (have != null && (wantCode == null || (haveCode != null && haveCode == wantCode))) {
+      // Unseen, an app that is there is left alone: a guest may be about to open it.
+      if (have != null && (widget.unseen != null || wantCode == null || (haveCode != null && haveCode == wantCode))) {
         setState(() {
           job.status = 'Up to date';
           job.progress = 1;
@@ -222,7 +235,7 @@ class _AppInstallerPageState extends State<AppInstallerPage> {
       _running = false;
       _headline = anyFailed ? 'Some apps did not install. Try again later.' : 'All apps are ready';
     });
-    if ((!anyFailed && widget.closeWhenDone) || widget.closeAlways) {
+    if (!anyFailed && widget.closeWhenDone) {
       await Future<void>.delayed(const Duration(seconds: 3));
       if (mounted) Navigator.of(context).maybePop();
     }

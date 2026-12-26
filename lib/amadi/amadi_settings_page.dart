@@ -351,6 +351,25 @@ class _AmadiSettingsPageState extends State<AmadiSettingsPage> with WidgetsBindi
             value: context.watch<PromoService>().testing,
             onChanged: (on) => context.read<PromoService>().setTest(on),
           ),
+          ValueListenableBuilder(
+            valueListenable: AppInstallerPage.background,
+            builder: (_, apps, __) => apps.isEmpty
+                ? const SizedBox()
+                : Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 24, 8),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      const Text('Installing missing apps in the background', style: TextStyle(fontSize: 16)),
+                      for (final a in apps) ...[
+                        const SizedBox(height: 10),
+                        Text(a.status == 'Waiting' ? '${a.label}: waiting' : (a.status.contains(a.label) ? a.status : '${a.label}: ${a.status}'),
+                            maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: a.failed ? Colors.redAccent : Colors.white70)),
+                        const SizedBox(height: 4),
+                        LinearProgressIndicator(
+                            value: a.progress, minHeight: 6, backgroundColor: Colors.white12, color: a.failed ? Colors.redAccent : Colors.white),
+                      ],
+                    ]),
+                  ),
+          ),
           ListTile(
             leading: const Icon(Icons.system_update_alt),
             title: const Text('Install / update apps'),

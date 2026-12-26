@@ -171,20 +171,12 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
       }
       context.read<AmadiSettings>().setHomeVisible(true);
       final settings = context.read<AmadiSettings>();
-      // After power-on, finish any app that a past setup could not install.
-      var missing = false;
-      if (!alreadyShown && !settings.runSetupPending) {
-        for (final slot in kDockSlots) {
-          if (await AmadiBridge.installedVersion(slot.package) == null) missing = true;
-        }
-      }
-      if (settings.runSetupPending || missing) {
-        // Started by the setup script, or an app is missing after power-on: install, then carry on.
-        final fromScript = settings.runSetupPending;
+      if (settings.runSetupPending) {
+        // Started by the setup script: install the apps on screen, then carry on. (An app that
+        // is missing without that is put back unseen: see _checkApps.)
         await settings.clearRunSetup();
         if (mounted) {
-          Navigator.of(context).push(MaterialPageRoute<void>(
-              builder: (_) => AppInstallerPage(closeWhenDone: true, closeAlways: !fromScript)));
+          Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const AppInstallerPage(closeWhenDone: true)));
         }
       }
       if (!mounted) return;
@@ -489,35 +481,39 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     });
   }
 
-  /// A streaming app that has gone missing is put back, unseen, while nobody uses the TV:
-  /// the home screen is in front and no button was pressed for 10 minutes.
+  /// A streaming app that has gone missing is put back, unseen, while the home screen is in
+  /// front. Guests never see the installer: after power-on there may be no internet yet.
   bool _appsBusy = false;
   int _appsTries = 0;
   Duration _appsNext = Duration.zero;
-  static const _appsWait = [Duration(minutes: 15), Duration(hours: 1), Duration(hours: 3), Duration(hours: 6)];
+  static const _appsWait = [Duration(minutes: 1), Duration(minutes: 2), Duration(minutes: 5), Duration(minutes: 15), Duration(hours: 1)];
 
   Future<void> _checkApps() async {
-    bool quiet() =>
+    bool free() =>
         mounted &&
         !_offWarning &&
         !_appsBusy &&
         WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
         (ModalRoute.of(context)?.isCurrent ?? true) &&
-        _mono.elapsed - _lastInputAt >= const Duration(minutes: 10) &&
         _mono.elapsed >= _appsNext;
-    if (!quiet()) return;
+    if (!free()) return;
     var missing = false;
     for (final slot in kDockSlots) {
       if (await AmadiBridge.installedVersion(slot.package) == null) missing = true;
     }
-    if (!quiet()) return;
+    if (!free()) return;
     if (!missing) {
       _appsTries = 0;
-      _appsNext = _mono.elapsed + _appsWait.first;
+      _appsNext = _mono.elapsed + const Duration(minutes: 15);
       return;
     }
-    _appsNext = _mono.elapsed + _appsWait[math.min(_appsTries++, _appsWait.length - 1)];
     setState(() => _appsBusy = true);
+  }
+
+  /// Finished, failed, or an app was opened. The next look tells whether something is still missing.
+  void _appsDone() {
+    _appsNext = _mono.elapsed + _appsWait[math.min(_appsTries++, _appsWait.length - 1)];
+    setState(() => _appsBusy = false);
   }
 
   void _cancelOffWarning() {
@@ -532,7 +528,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     if (state == AppLifecycleState.paused) {
       _cancelOffWarning();
       _front = false;
-      if (_appsBusy) setState(() => _appsBusy = false);
+      if (_appsBusy) _appsDone();
       _tellPromo(false);
       settings.setHomeVisible(false);
       PaintingBinding.instance.imageCache.clear();
@@ -740,7 +736,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
                 ),
               ),
               if (_offWarning) _offWarningPanel(),
-              if (_appsBusy) AppInstallerPage(unseen: () => setState(() => _appsBusy = false)),
+              if (_appsBusy) AppInstallerPage(unseen: _appsDone),
             ]),
           ),
         ),
@@ -847,7 +843,9 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     final app = resolveDockApp(slot, apps, settings);
     if (app == null) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text('${slot.label} is not installed on this TV. Please contact the front desk.'),
+        content: Text(_appsBusy
+            ? '${slot.label} is being installed on this TV. Please try again in a few minutes.'
+            : '${slot.label} is not installed on this TV. Please contact the front desk.'),
       ));
       return;
     }
