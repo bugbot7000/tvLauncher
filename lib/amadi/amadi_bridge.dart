@@ -39,6 +39,16 @@ class AmadiBridge {
     }
   }
 
+  /// Start-up logo, animation and home screen first: the last result, '' on TVs without it.
+  /// With [run] it's done now (a few seconds).
+  static Future<String> bootScreens({bool run = false}) async {
+    try {
+      return await _channel.invokeMethod<String>('bootScreens', {'run': run}) ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
+
   /// Milliseconds since the last remote volume press (handled by the volume service), or -1.
   static Future<int> msSinceVolumeKey() async {
     try {

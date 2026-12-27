@@ -7,7 +7,8 @@
  *  - the TV opens our launcher after starting, not the last used HDMI or AV input: the maker's
  *    start-up app (com.vstv.fbhome) first opens the app named in "auto_start_activity".
  *
- * Checked once after every start. Files are written only if they aren't ours yet: first next to
+ * Done 15 seconds after every start, over the TV's own ADB, and tried again later if that fails.
+ * The last result is shown in the hotel settings ("Start-up screens"; select it to run now). Files are written only if they aren't ours yet: first next to
  * the old one, checked, saved to disk, then renamed over it. A power cut leaves either the old
  * or the new file, never half of one. Seen from the TV's next restart on.
  *
@@ -20,20 +21,29 @@ package com.omeda.arc;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Build;
-import android.os.PowerManager;
 import android.util.Log;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.RandomAccessFile;
+import java.nio.channels.FileLock;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+
+import dadb.Dadb;
 
 final class AmadiBootScreens {
     private static final String TAG = "AmadiBootScreens";
-    /** After the busy first minute of a start, and after the check for a launcher update. */
-    private static final long[] TRY_AFTER_MS = {90_000, 10 * 60_000, 30 * 60_000};
-    /** A TV on which writing fails is left alone after this many tries, until the pictures change. */
-    private static final int MAX_WRITES = 5;
+    /** Counted from the start of the launcher's service (at power-on, and after an update). */
+    private static final long[] TRY_AFTER_MS = {15_000, 45_000, 2 * 60_000, 5 * 60_000, 15 * 60_000, 30 * 60_000};
+    /** A TV on which writing fails is left alone after this many tries, until the pictures change or staff run it. */
+    private static final int MAX_WRITES = 18;
+    /** The connection can only wait this long for the "Allow debugging?" question on the TV. */
+    private static final long ANSWER_MS = 20_000;
 
     private static final String ANIMATION = "amadi_boot/bootanimation.zip";
     private static final String LOGO = "amadi_boot/bootlogo.jpg";
@@ -64,65 +74,128 @@ final class AmadiBootScreens {
                     return;
                 }
                 waited = at;
-                PowerManager pm = (PowerManager) c.getSystemService(Context.POWER_SERVICE);
-                if (pm != null && !pm.isInteractive()) continue;
-                if (apply(c).startsWith("ok")) return;
+                if (apply(c, false).startsWith("ok")) return;
             }
         }, "amadi-boot-screens");
         t.setPriority(Thread.MIN_PRIORITY);
         t.start();
     }
 
-    /** Blocking. Starts with "ok" when everything is in place. */
-    static synchronized String apply(Context c) {
+    /** What happened last, in words for the hotel settings; "" if this TV is another type. */
+    static String status(Context c) {
+        if (!supported(c)) return "";
+        try (InputStream in = new FileInputStream(statusFile(c))) {
+            byte[] buf = new byte[2000];
+            int n = in.read(buf);
+            if (n > 0) return new String(buf, 0, n, "UTF-8");
+        } catch (Throwable ignored) {}
+        return "Not done yet";
+    }
+
+    private static File statusFile(Context c) {
+        return new File(c.getNoBackupFilesDir(), "amadi_boot_screens.txt");
+    }
+
+    /** The service and the settings page run in different processes, so the result is kept in a file. */
+    private static void report(Context c, String text) {
+        Log.i(TAG, text);
+        String at = new SimpleDateFormat("d MMM HH:mm", Locale.US).format(new Date());
+        try (OutputStream out = new FileOutputStream(statusFile(c))) {
+            out.write((text + "  (" + at + ")").getBytes("UTF-8"));
+        } catch (Throwable t) {
+            Log.w(TAG, "status not saved", t);
+        }
+    }
+
+    /** Blocking. Starts with "ok" when everything is in place. byStaff: also after too many failed tries. */
+    static synchronized String apply(Context context, boolean byStaff) {
+        final Context c = context.getApplicationContext();
+        if (!supported(c)) return "not an MT9255T or MT9255L, left alone";
         String r;
-        try {
-            r = supported(c) ? work(c) : "not an MT9255T or MT9255L, left alone";
+        // The launcher and its service never do this at the same time.
+        try (RandomAccessFile f = new RandomAccessFile(new File(c.getNoBackupFilesDir(), "amadi_boot_screens.lock"), "rw");
+             FileLock ignored = f.getChannel().lock()) {
+            r = work(c, byStaff);
         } catch (Throwable t) {
             Log.w(TAG, "failed", t);
             r = "failed: " + t;
         }
-        Log.i(TAG, r);
+        report(c, r);
         return r;
     }
 
-    private static String work(Context c) throws Exception {
+    /**
+     * Its own connection, not the shared one of AmadiSelfAdb.shell: a command of another part that
+     * hangs can't hold this up. Null if the TV doesn't answer in time (it then waits for someone to
+     * accept "Allow debugging?").
+     */
+    private static Dadb connect(Context c) throws Exception {
+        final Dadb d = AmadiSelfAdb.connect(c);
+        final Throwable[] error = new Throwable[1];
+        final boolean[] answered = new boolean[1];
+        Thread t = new Thread(() -> {
+            try {
+                answered[0] = d.shell("echo hello").getAllOutput().contains("hello");
+            } catch (Throwable e) {
+                error[0] = e;
+            }
+        }, "amadi-boot-adb");
+        t.setDaemon(true);
+        t.start();
+        t.join(ANSWER_MS);
+        if (error[0] != null) throw new Exception("the TV's ADB can't be reached: " + error[0].getMessage(), error[0]);
+        return answered[0] ? d : null;
+    }
+
+    private static String work(Context c, boolean byStaff) throws Exception {
         File animation = null, logo = null;
+        Dadb d = connect(c);
+        if (d == null) return "failed: the TV hasn't allowed the launcher to use ADB (\"Allow debugging?\" on the TV)";
         try {
             animation = unpack(c, ANIMATION);
             logo = unpack(c, LOGO);
             String animationSha = AmadiUpdater.sha256(animation), logoSha = AmadiUpdater.sha256(logo);
+            String pkg = c.getPackageName();
 
-            String state = AmadiSelfAdb.shell(c, checkScript(c.getPackageName()));
-            if (state == null) return "no ADB: " + AmadiSelfAdb.lastError();
-            if (!state.contains("root=0")) return "no root here, files left alone. " + state.trim();
+            String state = d.shell(checkScript(pkg)).getAllOutput();
+            if (!state.contains("root=0")) return "failed: no root on this TV, pictures left alone. " + oneLine(state);
             boolean needAnimation = !state.contains("animation=" + animationSha);
             boolean needLogo = !state.contains("logo=" + logoSha);
-            if (!needAnimation && !needLogo) return "ok, all in place";
+            if (!needAnimation && !needLogo) return result(state, pkg, animationSha, logoSha, "nothing to change");
 
             SharedPreferences p = c.getSharedPreferences("amadi_boot_screens", Context.MODE_PRIVATE);
             String version = animationSha + logoSha;
-            int writes = version.equals(p.getString("version", "")) ? p.getInt("writes", 0) : 0;
-            if (writes >= MAX_WRITES) return "gave up after " + writes + " tries. " + state.trim();
+            int writes = version.equals(p.getString("version", "")) && !byStaff ? p.getInt("writes", 0) : 0;
+            if (writes >= MAX_WRITES) return "failed: gave up after " + writes + " tries. " + oneLine(state);
             p.edit().putString("version", version).putInt("writes", writes + 1).commit();
 
             StringBuilder out = new StringBuilder();
             if (needAnimation) {
-                String e = AmadiSelfAdb.push(c, animation, TMP_ANIMATION);
-                out.append(e != null ? "animation not copied: " + e : AmadiSelfAdb.shell(c, animationScript(animationSha)));
+                d.push(animation, TMP_ANIMATION, 0644, System.currentTimeMillis());
+                out.append(d.shell(animationScript(animationSha)).getAllOutput());
             }
             if (needLogo) {
-                String e = AmadiSelfAdb.push(c, logo, TMP_LOGO);
-                out.append(' ').append(e != null ? "logo not copied: " + e : AmadiSelfAdb.shell(c, logoScript(logoSha)));
+                d.push(logo, TMP_LOGO, 0644, System.currentTimeMillis());
+                out.append(d.shell(logoScript(logoSha)).getAllOutput());
             }
-            AmadiSelfAdb.shell(c, "rm -f " + TMP_ANIMATION + " " + TMP_LOGO);
-            state = AmadiSelfAdb.shell(c, checkScript(c.getPackageName()));
-            boolean ok = state != null && state.contains("animation=" + animationSha) && state.contains("logo=" + logoSha);
-            return (ok ? "ok, written: " : "failed: ") + out.toString().replaceAll("\\s+", " ").trim();
+            d.shell("rm -f " + TMP_ANIMATION + " " + TMP_LOGO);
+            return result(d.shell(checkScript(pkg)).getAllOutput(), pkg, animationSha, logoSha, oneLine(out.toString()));
         } finally {
             if (animation != null) animation.delete();
             if (logo != null) logo.delete();
+            try { d.close(); } catch (Throwable ignored) {}
         }
+    }
+
+    /** Only what was read back from the TV counts. */
+    private static String result(String state, String pkg, String animationSha, String logoSha, String did) {
+        boolean a = state.contains("animation=" + animationSha), l = state.contains("logo=" + logoSha), f = state.contains("first=" + pkg);
+        return (a && l && f ? "ok" : "failed") + ": logo " + (l ? "yes" : "NO") + ", animation " + (a ? "yes" : "NO")
+                + ", opens our launcher " + (f ? "yes" : "NO") + ". " + did;
+    }
+
+    private static String oneLine(String s) {
+        return s.replaceAll("\\s+", " ").trim();
     }
 
     private static File unpack(Context c, String asset) throws Exception {
@@ -137,16 +210,17 @@ final class AmadiBootScreens {
 
     // ------------------------------------------------------------------ on the TV
 
-    private static final String HASH = "hash() { su 0 sha256sum \"$1\" 2>/dev/null | cut -d' ' -f1; }\n";
+    private static final String HASH = "sum_of() { su 0 sha256sum \"$1\" 2>/dev/null | cut -d' ' -f1; }\n";
 
     /** Sets the app the TV opens first, and prints what is on the TV now. */
     static String checkScript(String pkg) {
         return HASH
                 + "[ \"$(settings get global auto_start_activity)\" = " + pkg + " ]"
                 + " || settings put global auto_start_activity " + pkg + "\n"
+                + "echo \"first=$(settings get global auto_start_activity)\"\n"
                 + "echo \"root=$(su 0 id -u 2>/dev/null)\"\n"
-                + "echo \"animation=$(hash /system/product/media/bootanimation.zip)\"\n"
-                + "echo \"logo=$(hash /vendor/tvconfig/bootlogo.jpg)\"\n";
+                + "echo \"animation=$(sum_of /system/product/media/bootanimation.zip)\"\n"
+                + "echo \"logo=$(sum_of /vendor/tvconfig/bootlogo.jpg)\"\n";
     }
 
     /** The system partition is opened for writing only for the few seconds this takes. */
@@ -154,10 +228,10 @@ final class AmadiBootScreens {
         return HASH
                 + "D=/system/product/media; N=$D/bootanimation.new; S=u:object_r:system_file:s0\n"
                 + "put() {\n"
-                + "  [ \"$(hash " + TMP_ANIMATION + ")\" = " + sha + " ] || { echo 'animation: copy is damaged'; return; }\n"
+                + "  [ \"$(sum_of " + TMP_ANIMATION + ")\" = " + sha + " ] || { echo 'animation: copy is damaged'; return; }\n"
                 + "  su 0 mkdir -p $D && su 0 cp " + TMP_ANIMATION + " $N && su 0 chmod 755 $D && su 0 chmod 644 $N"
                 + " && su 0 chcon $S $D && su 0 chcon $S $N && sync"
-                + " && [ \"$(hash $N)\" = " + sha + " ] && su 0 mv -f $N $D/bootanimation.zip"
+                + " && [ \"$(sum_of $N)\" = " + sha + " ] && su 0 mv -f $N $D/bootanimation.zip"
                 + " && echo 'animation: written' || echo 'animation: write failed'\n"
                 + "  su 0 rm -f $N\n"
                 + "}\n"
@@ -176,11 +250,11 @@ final class AmadiBootScreens {
                 + "D=/vendor/tvconfig; N=$D/bootlogo.new; O=$D/bootlogo-maker.jpg; S=u:object_r:tv_config_file:s0\n"
                 + "put() {\n"
                 + "  su 0 test -f $D/bootlogo.jpg || { echo 'logo: not kept here on this TV'; return; }\n"
-                + "  [ \"$(hash " + TMP_LOGO + ")\" = " + sha + " ] || { echo 'logo: copy is damaged'; return; }\n"
+                + "  [ \"$(sum_of " + TMP_LOGO + ")\" = " + sha + " ] || { echo 'logo: copy is damaged'; return; }\n"
                 // The maker's picture is kept once, to be able to go back.
                 + "  su 0 test -f $O || { su 0 cp $D/bootlogo.jpg $O && su 0 chmod 644 $O && su 0 chcon $S $O; }\n"
                 + "  su 0 cp " + TMP_LOGO + " $N && su 0 chmod 666 $N && su 0 chcon $S $N && sync"
-                + " && [ \"$(hash $N)\" = " + sha + " ] && su 0 mv -f $N $D/bootlogo.jpg"
+                + " && [ \"$(sum_of $N)\" = " + sha + " ] && su 0 mv -f $N $D/bootlogo.jpg"
                 + " && echo 'logo: written' || echo 'logo: write failed'\n"
                 + "  su 0 rm -f $N\n"
                 + "}\n"

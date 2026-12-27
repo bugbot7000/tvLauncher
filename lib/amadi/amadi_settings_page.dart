@@ -154,6 +154,7 @@ class _AmadiSettingsPageState extends State<AmadiSettingsPage> with WidgetsBindi
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _loadBootScreens();
     _loadOwner();
     _loadNetwork();
     _loadUpdate();
@@ -212,6 +213,13 @@ class _AmadiSettingsPageState extends State<AmadiSettingsPage> with WidgetsBindi
       _loadOwner();
       _loadNetwork();
     }
+  }
+
+  String _bootScreens = '';
+
+  Future<void> _loadBootScreens() async {
+    final r = await AmadiBridge.bootScreens();
+    if (mounted) setState(() => _bootScreens = r);
   }
 
   Future<void> _loadOwner() async {
@@ -411,6 +419,12 @@ class _AmadiSettingsPageState extends State<AmadiSettingsPage> with WidgetsBindi
               () => _openSystem(() => _channel.launchActivityFromAction('android.settings.DATE_SETTINGS'))),
 
           _section('System'),
+          if (_bootScreens.isNotEmpty)
+            _row('Start-up logo and animation', '$_bootScreens\nSelect to set it up now. Seen from the next restart.', () async {
+              setState(() => _bootScreens = 'Working…');
+              final r = await AmadiBridge.bootScreens(run: true);
+              if (mounted) setState(() => _bootScreens = r);
+            }),
           _row('Open Android settings', '', () => _openSystem(() => _channel.openSettings())),
           // "Remove device owner" is deliberately not offered here: removing it can only be done over ADB.
           _section('About and updates'),

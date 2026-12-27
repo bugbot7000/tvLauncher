@@ -68,6 +68,16 @@ public final class AmadiBridge {
                     result.success(m);
                     break;
                 }
+                case "bootScreens": {
+                    // Start-up logo, animation and home screen first (MT9255T/L); "" on other TVs.
+                    final boolean run = Boolean.TRUE.equals(call.argument("run"));
+                    new Thread(() -> {
+                        if (run) AmadiBootScreens.apply(activity, true);
+                        final String s = AmadiBootScreens.status(activity);
+                        activity.runOnUiThread(() -> result.success(s));
+                    }).start();
+                    break;
+                }
                 case "localIp": {
                     String ip = AmadiRemote.ip();
                     result.success(ip == null ? "" : ip);

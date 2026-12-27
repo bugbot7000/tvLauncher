@@ -42,7 +42,7 @@ public class AmadiSetupReceiver extends BroadcastReceiver {
         if (intent.getBooleanExtra("poweron", false)) AmadiCvtePower.applyAsync(context);
         if (intent.getBooleanExtra("bootscreens", false)) {
             final Context app = context.getApplicationContext();
-            new Thread(() -> AmadiBootScreens.apply(app)).start();
+            new Thread(() -> AmadiBootScreens.apply(app, true)).start();
         }
         setResultData("ok");
     }
