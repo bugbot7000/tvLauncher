@@ -445,31 +445,35 @@ class GreetingSheet {
     return s;
   }
 
-  void paint(Canvas canvas, double s) {
+  /// [enter]: how far a line of the welcome has come in (0..1), by its turn in seconds.
+  void paint(Canvas canvas, double s, [double Function(double turn)? enter]) {
     final faces = _Batch(k), shadows = _Batch(k);
+    final in0 = enter?.call(0) ?? 1, in1 = enter?.call(.12) ?? 1, in2 = enter?.call(.5) ?? 1;
+    if (in0 <= 0) return _prime(canvas, image);
+    Offset below(double part) => Offset(0, 22 * (1 - part));
     // The breeze takes the welcome away to the right, letter by letter.
     if (s < 1.2) {
       var i = 0;
-      void leave(_Glyph g, double y, int row) {
+      void leave(_Glyph g, double y, int row, double part) {
         final centre = g.centre(y), n = i++;
         final p = s <= 0 ? 0.0 : _part(s, (1 - centre.dx / kStageW) * .34 + _scatter(n) * .1, .74), far = _square(p);
         final lift = .7 * (.5 + .5 * math.sin(centre.dx * .0065 + row * 2)) + .3 * _scatter(n + 5);
         g.draw(faces, shadows,
-            move: Offset(640 * far + 30 * p, (-130 * lift - 20) * math.sin(p * math.pi * .8) - 60 * far * (lift - .2)),
+            move: Offset(640 * far + 30 * p, (-130 * lift - 20) * math.sin(p * math.pi * .8) - 60 * far * (lift - .2)) + below(part),
             pivot: centre,
             scale: 1 - .15 * far,
             turn: (14 + 40 * lift) * _degree * far,
-            alpha: 1 - math.pow(p, 1.7).toDouble());
+            alpha: part * (1 - math.pow(p, 1.7).toDouble()));
       }
 
       for (final g in _dear) {
-        leave(g, _dearTop + _dearH / 2, 2);
+        leave(g, _dearTop + _dearH / 2, 2, in0);
       }
       for (final g in _welcome) {
-        leave(g, _welTop + _welH / 2, 3);
+        leave(g, _welTop + _welH / 2, 3, in1);
       }
       final p = _part(s, 0, .3);
-      _press.draw(faces, shadows, move: Offset(0, 24 * _cube(p)), alpha: 1 - p);
+      _press.draw(faces, shadows, move: Offset(0, 24 * _cube(p)) + below(in2), alpha: in2 * (1 - p));
     }
     for (var i = 0; i < _good.length; i++) {
       final centre = _good[i].centre(_hiTop + _hiH / 2);
@@ -479,10 +483,10 @@ class GreetingSheet {
     // The name rides the breeze in one piece, over a little arc, to its place at home.
     if (_name0 != null && _name1 != null) {
       final p = _part(s, .16, 1.15), way = _smooth(p), arc = math.sin(p * math.pi), z = _size0 / _size1;
-      final at = Offset.lerp(_centre0, _centre1, way)! - Offset(0, 64 * arc), scale = _mix(z, 1, way) + .08 * arc;
+      final at = Offset.lerp(_centre0, _centre1, way)! - Offset(0, 64 * arc) + below(in0), scale = _mix(z, 1, way) + .08 * arc;
       final turn = 7 * _degree * math.sin(2 * math.pi * p);
       if (way < .5) {
-        _name0!.draw(faces, shadows, move: at - _centre0, pivot: _centre0, scale: scale / z, turn: turn);
+        _name0!.draw(faces, shadows, move: at - _centre0, pivot: _centre0, scale: scale / z, turn: turn, alpha: in0);
       } else {
         _name1!.draw(faces, shadows, move: at - _centre1, pivot: _centre1, scale: scale, turn: p >= 1 ? 0 : turn);
       }
@@ -681,6 +685,9 @@ class ScenePhotoPainter extends CustomPainter {
   final double Function() seconds;
   final Animation<double> wallFade;
   final ui.Image? sharp, blur, prevSharp, prevBlur;
+
+  /// Size of the photo on the welcome; 1 fills the screen.
+  final double Function()? zoom;
   ScenePhotoPainter({
     required Listenable repaint,
     required this.seconds,
@@ -689,6 +696,7 @@ class ScenePhotoPainter extends CustomPainter {
     required this.blur,
     this.prevSharp,
     this.prevBlur,
+    this.zoom,
   }) : super(repaint: repaint);
 
   static final Paint _img = Paint()..filterQuality = FilterQuality.low;
@@ -706,7 +714,7 @@ class ScenePhotoPainter extends CustomPainter {
     final front = wind * 2.1 - .35;
     // Only one of the two is drawn whenever it covers the other completely.
     if (b != null && (s == null || wind < 1)) {
-      if (secs < .3) _draw(canvas, b, at(0, 1), alpha);
+      if (secs < .3) _draw(canvas, b, at(0, zoom?.call() ?? 1), alpha);
       if (secs > 0) _draw(canvas, b, at(left * .05 - .05, 1.12), alpha * _part(secs, 0, .3));
     }
     if (s == null || (b != null && secs <= 0)) return;
@@ -770,7 +778,10 @@ class SceneTextPainter extends CustomPainter {
   final double Function() seconds;
   final GreetingSheet? greeting;
   final ClockSheet? clock;
-  SceneTextPainter({required Listenable repaint, required this.seconds, required this.greeting, required this.clock})
+
+  /// How far a line of the welcome has come in, by its turn; null: all of it.
+  final double Function(double turn)? enter;
+  SceneTextPainter({required Listenable repaint, required this.seconds, required this.greeting, required this.clock, this.enter})
       : super(repaint: repaint);
 
   @override
@@ -781,11 +792,11 @@ class SceneTextPainter extends CustomPainter {
     if (s <= 0 && clock != null) _prime(canvas, clock!.image);
     _streaks(canvas, s);
     clock?.paint(canvas, s);
-    greeting?.paint(canvas, s);
+    greeting?.paint(canvas, s, enter);
   }
 
   @override
-  bool shouldRepaint(SceneTextPainter old) => old.greeting != greeting || old.clock != clock;
+  bool shouldRepaint(SceneTextPainter old) => old.greeting != greeting || old.clock != clock || (old.enter == null) != (enter == null);
 }
 
 /// Fine lines of wind and a few grains of sand, all in one drawing.

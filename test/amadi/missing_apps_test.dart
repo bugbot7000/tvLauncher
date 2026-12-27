@@ -36,8 +36,6 @@ class _Network extends ChangeNotifier implements NetworkService {
 class _Promos extends ChangeNotifier implements PromoService {
   @override
   List<Promo> current = const [];
-  @override
-  bool testing = false;
   void set(List<Promo> v) {
     current = v;
     notifyListeners();

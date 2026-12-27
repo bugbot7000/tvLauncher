@@ -30,6 +30,21 @@ public final class AmadiBridge {
 
     private AmadiBridge() {}
 
+    private static int bootCount(Context c) {
+        return android.provider.Settings.Global.getInt(c.getContentResolver(), "boot_count", -1);
+    }
+
+    /**
+     * The palm opens the welcome screen once per power-on: not when the launcher comes back or is
+     * updated while the TV is on, and not when only the screen was off.
+     */
+    private static boolean introDue(Context c) {
+        int boot = bootCount(c);
+        android.content.SharedPreferences p = c.getSharedPreferences("amadi_welcome", Context.MODE_PRIVATE);
+        return boot >= 0 && boot != p.getInt("intro", -2) && boot != p.getInt("boot", -2)
+                && android.os.SystemClock.elapsedRealtime() < 5 * 60_000;
+    }
+
     @SuppressLint({"UnspecifiedRegisterReceiverFlag", "WrongConstant"})
     public static void attach(Activity activity, BinaryMessenger messenger) {
         MethodChannel channel = new MethodChannel(messenger, CHANNEL);
@@ -245,6 +260,23 @@ public final class AmadiBridge {
                     int boot = android.provider.Settings.Global.getInt(activity.getContentResolver(), "boot_count", -1);
                     int shown = activity.getSharedPreferences("amadi_welcome", Context.MODE_PRIVATE).getInt("boot", -2);
                     result.success(boot >= 0 && boot == shown);
+                    break;
+                }
+                case "introDue":
+                    result.success(introDue(activity));
+                    break;
+                case "introSound":
+                    AmadiStartSound.load(activity.getApplicationContext());
+                    result.success(null);
+                    break;
+                case "introStart": {
+                    // Only the first to ask plays it: the launcher screen can exist twice after a restart.
+                    boolean due = introDue(activity);
+                    if (due) {
+                        activity.getSharedPreferences("amadi_welcome", Context.MODE_PRIVATE).edit().putInt("intro", bootCount(activity)).commit();
+                        AmadiStartSound.play();
+                    }
+                    result.success(due);
                     break;
                 }
                 case "markWelcomeShown": {

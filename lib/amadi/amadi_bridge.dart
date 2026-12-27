@@ -123,6 +123,27 @@ class AmadiBridge {
     }
   }
 
+  /// True until the palm has opened the welcome screen since the TV was switched on.
+  static Future<bool> introDue() => _yes('introDue');
+
+  /// Decodes the sound of the palm.
+  static Future<void> introSound() async {
+    try {
+      await _channel.invokeMethod('introSound');
+    } catch (_) {}
+  }
+
+  /// Plays the sound and remembers it for this power-on. False when it has played already.
+  static Future<bool> introStart() => _yes('introStart');
+
+  static Future<bool> _yes(String method) async {
+    try {
+      return await _channel.invokeMethod<bool>(method) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<void> markWelcomeShown() async {
     try {
       await _channel.invokeMethod('markWelcomeShown');

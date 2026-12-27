@@ -32,6 +32,8 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:intl/date_symbol_data_local.dart';
 
+import 'amadi/amadi_bridge.dart';
+import 'amadi/amadi_intro.dart';
 import 'amadi/amadi_settings.dart';
 import 'amadi/guest_service.dart';
 import 'amadi/promo_service.dart';
@@ -45,6 +47,9 @@ Future<void> main() async {
   final sharedPreferences = await SharedPreferences.getInstance();
   final fLauncherChannel = FLauncherChannel();
   final fLauncherDatabase = FLauncherDatabase(connect());
+
+  // The TV shows the start-up palm until our first picture, which must be the same palm.
+  AmadiIntro.due = await AmadiBridge.introDue();
 
   runApp(MultiProvider(
       providers: [

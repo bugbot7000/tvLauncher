@@ -2,8 +2,8 @@
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:drawable="@android:color/black" />
     <item
-        android:width="144dp"
-        android:height="144dp"
+        android:width="@dimen/start_logo"
+        android:height="@dimen/start_logo"
         android:drawable="@drawable/start_logo"
         android:gravity="center" />
 </layer-list>

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The palm while the launcher starts: as big as in the start-up logo (1280 x 720) -->
+    <dimen name="start_logo">256px</dimen>
+</resources>

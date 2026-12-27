@@ -38,8 +38,6 @@ class _Network extends ChangeNotifier implements NetworkService {
 class _Promos extends ChangeNotifier implements PromoService {
   @override
   List<Promo> current = const [];
-  @override
-  bool testing = false;
   void set(List<Promo> v) {
     current = v;
     notifyListeners();
@@ -177,9 +175,8 @@ void main() {
       await press([digit5, digit8, digit0]);
       expect(find.text('Hotel settings'), findsOneWidget);
       expect(find.text('Show only YouTube'), findsNothing);
-      await tester.scrollUntilVisible(find.text('Test promo'), 100, scrollable: find.byType(Scrollable).first);
-      expect(find.text('Test promo'), findsOneWidget);
       await tester.scrollUntilVisible(find.text('Amadi TV launcher'), 200, scrollable: find.byType(Scrollable).first);
+      expect(find.text('Test promo', skipOffstage: false), findsNothing);
       expect(find.text('About and updates'), findsOneWidget);
       expect(find.text('Updates'), findsNothing);
       Navigator.of(tester.element(find.text('Hotel settings'))).pop();

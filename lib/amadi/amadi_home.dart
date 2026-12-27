@@ -19,6 +19,7 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import 'amadi_bridge.dart';
+import 'amadi_intro.dart';
 import 'amadi_scene.dart';
 import 'amadi_settings.dart';
 import 'amadi_settings_page.dart';
@@ -124,6 +125,16 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
   bool _offWarning = false;
   int _offCountdown = 60;
 
+  // At power-on the palm of the start-up logo opens the welcome screen (see amadi_intro.dart).
+  late final AnimationController _intro;
+  late final Animation<double> _introLate;
+  bool _introOn = AmadiIntro.due;
+  IntroSheet? _introSheet;
+  Timer? _introWait;
+
+  /// Seconds since the palm started to move.
+  double get _introSecs => _intro.value * AmadiIntro.length;
+
   /// Seconds since the welcome was dismissed.
   double get _secs => _reveal.value * _sceneLength;
   double get _sceneLength => kPulseAt + (_info?.pulseLength ?? 2.5);
@@ -140,6 +151,17 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     _select = AnimationController(vsync: this, animationBehavior: AnimationBehavior.preserve, duration: const Duration(milliseconds: 260), value: 1);
     _wallFade = AnimationController(vsync: this, animationBehavior: AnimationBehavior.preserve, duration: const Duration(milliseconds: 2000), value: 1);
     _homeFade = AnimationController(vsync: this, animationBehavior: AnimationBehavior.preserve, duration: const Duration(milliseconds: 300), value: 1);
+    _intro = AnimationController(
+        vsync: this,
+        animationBehavior: AnimationBehavior.preserve,
+        duration: Duration(milliseconds: (AmadiIntro.length * 1000).round()),
+        value: _introOn ? 0 : 1);
+    _introLate = CurvedAnimation(parent: _intro, curve: const Interval(AmadiIntro.textAt / AmadiIntro.length, 1, curve: Curves.easeInOut));
+    if (_introOn) {
+      AmadiIntro.due = false;
+      AmadiBridge.introSound();
+      _introWait = Timer.periodic(const Duration(milliseconds: 100), (_) => _tryIntro());
+    }
     HardwareKeyboard.instance.addHandler(_onAnyKey);
     _idleCheck = Timer.periodic(const Duration(seconds: 20), (_) {
       _checkIdle();
@@ -329,7 +351,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
   /// animation: it would stutter. The first promo, or the end of the last one, moves
   /// everything: then the home screen fades to its new layout.
   Future<void> _updateWords(GreetingWords greeting, ClockWords clock, InfoWords info, ScenePlace place) async {
-    if (!mounted || _baking || _reveal.isAnimating) return;
+    if (!mounted || _baking || _reveal.isAnimating || _intro.isAnimating) return;
     final k = _pixelScale, moves = place != _place, all = moves || k != _sheetScale;
     final newGreeting = all || greeting != _greetingWords, newClock = all || clock != _clockWords;
     final newInfo = all || info != _infoWords;
@@ -388,6 +410,49 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     }
   }
 
+  /// The palm stands still until everything behind it is drawn: only then does it run smoothly.
+  Future<void> _tryIntro() async {
+    if (!mounted) return;
+    final pixels = _pixelScale;
+    if (_introSheet == null && !_baking) {
+      _baking = true;
+      final sheet = await IntroSheet.make(pixels);
+      _baking = false;
+      if (!mounted) return sheet.dispose();
+      setState(() => _introSheet = sheet);
+      return;
+    }
+    final here = _front && (ModalRoute.of(context)?.isCurrent ?? true);
+    final ready = !_baking && _introSheet != null && _blur != null && _greeting != null && _info != null && _dock != null;
+    if (!ready || !here) {
+      if (_mono.elapsed > const Duration(seconds: 20)) _endIntro();
+      return;
+    }
+    _introWait?.cancel();
+    // Two pictures with everything in it, so the TV has it all at hand.
+    setState(() {});
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    if (!mounted) return;
+    if (await AmadiBridge.introStart() && mounted) {
+      try {
+        await _intro.forward(from: 0).orCancel;
+      } on TickerCanceled {
+        return;
+      }
+    }
+    if (mounted) _endIntro();
+  }
+
+  void _endIntro() {
+    _introWait?.cancel();
+    _intro.value = 1;
+    setState(() {
+      _introOn = false;
+      _introSheet?.dispose();
+      _introSheet = null;
+    });
+  }
+
   void _showWelcome() {
     if (!mounted) return;
     context.read<GuestService>().refresh();
@@ -404,7 +469,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
   }
 
   void _dismissWelcome() {
-    if (!_welcome) return;
+    if (!_welcome || _introOn) return;
     AmadiBridge.markWelcomeShown();
     setState(() => _welcome = false);
     _reveal.forward(from: 0);
@@ -555,6 +620,9 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     _offTimer?.cancel();
     _clock?.cancel();
     _wallTimer?.cancel();
+    _introWait?.cancel();
+    _introSheet?.dispose();
+    _intro.dispose();
     _reveal.dispose();
     _wallFade.dispose();
     _select.dispose();
@@ -663,13 +731,14 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
                         child: RepaintBoundary(
                           child: CustomPaint(
                             painter: ScenePhotoPainter(
-                              repaint: Listenable.merge([_reveal, _wallFade]),
+                              repaint: Listenable.merge([_reveal, _wallFade, if (_introOn) _intro]),
                               seconds: () => _secs,
                               wallFade: _wallFade,
                               sharp: _sharp,
                               blur: _blur,
                               prevSharp: _prevSharp,
                               prevBlur: _prevBlur,
+                              zoom: _introOn ? () => AmadiIntro.photo(_introSecs) : null,
                             ),
                           ),
                         ),
@@ -681,7 +750,12 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
                           Positioned.fill(
                             child: RepaintBoundary(
                               child: CustomPaint(
-                                painter: SceneTextPainter(repaint: _reveal, seconds: () => _secs, greeting: _greeting, clock: _clockSheet),
+                                painter: SceneTextPainter(
+                                    repaint: _introOn ? Listenable.merge([_reveal, _intro]) : _reveal,
+                                    seconds: () => _secs,
+                                    greeting: _greeting,
+                                    clock: _clockSheet,
+                                    enter: _introOn ? (turn) => AmadiIntro.text(_introSecs, turn) : null),
                               ),
                             ),
                           ),
@@ -701,7 +775,10 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
                             top: 62,
                             width: 40,
                             height: 40,
-                            child: RepaintBoundary(child: CustomPaint(painter: SceneNetworkPainter(wired: wired, online: online))),
+                            child: FadeTransition(
+                              opacity: _introLate,
+                              child: RepaintBoundary(child: CustomPaint(painter: SceneNetworkPainter(wired: wired, online: online))),
+                            ),
                           ),
                           Positioned.fill(
                             child: RepaintBoundary(
@@ -716,14 +793,17 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
                           ),
                             if (besidePromo && _promos.isNotEmpty)
                               Positioned.fill(
-                                child: RepaintBoundary(
+                                child: FadeTransition(
+                                  opacity: _introLate,
+                                  child: RepaintBoundary(
                                   child: PromoPoster(
                                     key: _poster,
                                     promos: _promos,
-                                    active: _front && !_offWarning && (ModalRoute.isCurrentOf(context) ?? true),
+                                    active: _front && !_introOn && !_offWarning && (ModalRoute.isCurrentOf(context) ?? true),
                                     selected: _posterSelected,
                                     full: _posterFull,
                                     onTap: _togglePoster,
+                                  ),
                                   ),
                                 ),
                               ),
@@ -731,6 +811,12 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
                         ),
                       ),
                       Positioned.fill(child: IgnorePointer(ignoring: _welcome, child: _dockButtons(settings))),
+                      if (_introOn)
+                        Positioned.fill(
+                          child: RepaintBoundary(
+                            child: CustomPaint(painter: AmadiIntroPainter(repaint: _intro, seconds: () => _introSecs, sheet: _introSheet)),
+                          ),
+                        ),
                     ]),
                   ),
                 ),
