@@ -2,20 +2,23 @@
  * Amadi additions to Arc Launcher (GPL-3.0-or-later).
  * Amadi start-up screens on the MediaTek room TVs (MT9255T and MT9255L), and only on those:
  *  - the first still picture ("SMART TV"): /vendor/tvconfig/bootlogo.jpg, and boot0.jpg next to it,
- *    which boot.ini names as the logo; and the maker's sound with it (MUSIC_ON in boot.ini). With only bootlogo.jpg replaced, a TV kept showing the maker's
- *    logo; on the TV where ours showed, both were replaced.
+ *    which boot.ini names as the logo; and the maker's sound with it (boot0.mp3, replaced by a
+ *    silent one). The start-up program shows its own stored copy of these files and only reads
+ *    them again when its "db_table" setting is 0, so that is set after a change, through the maker's
+ *    own service, like the maker's menu does (assets/amadi_boot/env.jar, source in tools/amadi-env).
  *  - the animation after it: /product/media/bootanimation.zip, which Android looks for before
  *    the maker's own one in /system/media (that one is left as it is),
  *  - the TV opens our launcher after starting, not the last used HDMI or AV input: the maker's
  *    start-up app (com.vstv.fbhome) first opens the app named in "auto_start_activity".
  *
  * Done 15 seconds after every start, over the TV's own ADB, and tried again later if that fails.
- * The last result is shown in the hotel settings ("Start-up screens"; select it to run now). Files are written only if they aren't ours yet: first next to
- * the old one, checked, saved to disk, then renamed over it. A power cut leaves either the old
+ * The last result is shown in the hotel settings ("Start-up logo, animation and sound").
+ * Files are written only if they aren't ours yet: first next to the old one, checked, saved to disk, then renamed over it. A power cut leaves either the old
  * or the new file, never half of one. Seen from the TV's next restart on.
  *
  * To undo: delete /system/product/media/bootanimation.zip, put bootlogo-maker.jpg back as
- * bootlogo.jpg and boot0-maker.jpg as boot0.jpg, set MUSIC_ON = 1 in boot.ini, and "settings put global auto_start_activity NULL".
+ * bootlogo.jpg, boot0-maker.jpg as boot0.jpg and boot0-maker.mp3 as boot0.mp3, set db_table to 0,
+ * and "settings put global auto_start_activity NULL".
  * Log tag: AmadiBootScreens.
  */
 package com.omeda.arc;
@@ -51,8 +54,11 @@ final class AmadiBootScreens {
 
     private static final String ANIMATION = "amadi_boot/bootanimation.zip";
     private static final String LOGO = "amadi_boot/bootlogo.jpg";
+    private static final String SOUND = "amadi_boot/bootsound.mp3";
+    private static final String ENV = "amadi_boot/env.jar";
     private static final String TMP_ANIMATION = "/data/local/tmp/amadi-boot-animation";
-    private static final String TMP_INI = "/data/local/tmp/amadi-boot-ini";
+    private static final String TMP_SOUND = "/data/local/tmp/amadi-boot-sound";
+    private static final String TMP_ENV = "/data/local/tmp/amadi-boot-env.jar";
     private static final String TMP_LOGO = "/data/local/tmp/amadi-boot-logo";
 
     private AmadiBootScreens() {}
@@ -155,7 +161,7 @@ final class AmadiBootScreens {
     }
 
     private static String work(Context c, boolean byStaff) throws Exception {
-        File animation = null, logo = null;
+        File animation = null, logo = null, sound = null, env = null;
         Dadb d = connect(c);
         if (d == null) return "failed: the TV hasn't allowed the launcher to use ADB (\"Allow debugging?\" on the TV)";
         final Dadb open = d;
@@ -171,17 +177,22 @@ final class AmadiBootScreens {
         try {
             animation = unpack(c, ANIMATION);
             logo = unpack(c, LOGO);
-            String animationSha = AmadiUpdater.sha256(animation), logoSha = AmadiUpdater.sha256(logo);
+            sound = unpack(c, SOUND);
+            env = unpack(c, ENV);
+            String animationSha = AmadiUpdater.sha256(animation), logoSha = AmadiUpdater.sha256(logo), soundSha = AmadiUpdater.sha256(sound);
+            SharedPreferences p = c.getSharedPreferences("amadi_boot_screens", Context.MODE_PRIVATE);
             String pkg = c.getPackageName();
 
             String state = d.shell(checkScript(pkg)).getAllOutput();
             if (!state.contains("root=0")) return "failed: no root on this TV, pictures left alone. " + oneLine(state);
             boolean needAnimation = !state.contains("animation=" + animationSha);
-            boolean needLogo = !logoInPlace(state, logoSha), needSound = !soundOff(state);
-            if (!needAnimation && !needLogo && !needSound) return result(state, pkg, animationSha, logoSha, "nothing to change");
+            boolean needLogo = !logoInPlace(state, logoSha), needSound = !soundInPlace(state, soundSha);
+            // What the start-up program was last told to read again.
+            String told = logoSha + soundSha;
+            boolean needTell = needLogo || needSound || !told.equals(p.getString("told", ""));
+            if (!needAnimation && !needTell) return result(state, pkg, animationSha, logoSha, soundSha, true, "nothing to change");
 
-            SharedPreferences p = c.getSharedPreferences("amadi_boot_screens", Context.MODE_PRIVATE);
-            String version = animationSha + logoSha + "+sound";
+            String version = animationSha + logoSha + soundSha;
             int writes = version.equals(p.getString("version", "")) && !byStaff ? p.getInt("writes", 0) : 0;
             if (writes >= MAX_WRITES) return "failed: gave up after " + writes + " tries. " + oneLine(state);
             p.edit().putString("version", version).putInt("writes", writes + 1).commit();
@@ -195,33 +206,49 @@ final class AmadiBootScreens {
                 d.push(logo, TMP_LOGO, 0644, System.currentTimeMillis());
                 out.append(d.shell(logoScript(logoSha)).getAllOutput());
             }
-            if (needSound) out.append(d.shell(soundScript()).getAllOutput());
-            if (needLogo || needSound) out.append(d.shell(saveScript()).getAllOutput());
-            d.shell("rm -f " + TMP_ANIMATION + " " + TMP_LOGO + " " + TMP_INI);
-            return result(d.shell(checkScript(pkg)).getAllOutput(), pkg, animationSha, logoSha, oneLine(out.toString()));
+            if (needSound) {
+                d.push(sound, TMP_SOUND, 0644, System.currentTimeMillis());
+                out.append(d.shell(soundScript(soundSha)).getAllOutput());
+            }
+            if (needTell) out.append(d.shell(saveScript()).getAllOutput());
+            state = d.shell(checkScript(pkg)).getAllOutput();
+            // Only once the files are in place: it reads them at the next start.
+            if (needTell && logoInPlace(state, logoSha) && soundInPlace(state, soundSha)) {
+                d.push(env, TMP_ENV, 0644, System.currentTimeMillis());
+                String answer = d.shell(tellScript()).getAllOutput();
+                out.append(answer);
+                if (answer.contains("db_table=0")) {
+                    p.edit().putString("told", told).commit();
+                    needTell = false;
+                }
+            }
+            d.shell("rm -f " + TMP_ANIMATION + " " + TMP_LOGO + " " + TMP_SOUND + " " + TMP_ENV);
+            return result(state, pkg, animationSha, logoSha, soundSha, !needTell, oneLine(out.toString()));
         } finally {
             cut.interrupt();
             if (animation != null) animation.delete();
             if (logo != null) logo.delete();
+            if (sound != null) sound.delete();
+            if (env != null) env.delete();
             try { d.close(); } catch (Throwable ignored) {}
         }
     }
 
     /** Only what was read back from the TV counts. */
-    private static String result(String state, String pkg, String animationSha, String logoSha, String did) {
+    private static String result(String state, String pkg, String animationSha, String logoSha, String soundSha, boolean told, String did) {
         boolean a = state.contains("animation=" + animationSha), l = logoInPlace(state, logoSha), f = state.contains("first=" + pkg);
-        boolean s = soundOff(state);
-        return (a && l && f && s ? "ok" : "failed") + ": logo " + (l ? "yes" : "NO") + ", animation " + (a ? "yes" : "NO")
-                + ", start-up sound off " + (s ? "yes" : "NO") + ", opens our launcher " + (f ? "yes" : "NO") + ". " + did;
+        boolean s = soundInPlace(state, soundSha);
+        return (a && l && f && s && told ? "ok" : "failed") + ": logo " + (l ? "yes" : "NO") + ", animation " + (a ? "yes" : "NO")
+                + ", silent " + (s ? "yes" : "NO") + ", passed on to the start-up program " + (told ? "yes" : "NO") + ", opens our launcher " + (f ? "yes" : "NO") + ". " + did;
     }
 
     private static boolean logoInPlace(String state, String sha) {
         return state.contains("logo=" + sha) && state.contains("logo0=" + sha);
     }
 
-    /** "none": this TV has no such setting. */
-    private static boolean soundOff(String state) {
-        return state.contains("sound=0") || state.contains("sound=none");
+    /** Followed by nothing: this TV has no such file. */
+    private static boolean soundInPlace(String state, String sha) {
+        return state.contains("sound=" + sha) || state.contains("sound=none");
     }
 
     private static String oneLine(String s) {
@@ -254,8 +281,7 @@ final class AmadiBootScreens {
                 + "echo \"animation=$(sum_of /system/product/media/bootanimation.zip)\"\n"
                 + "echo \"logo=$(sum_of /vendor/tvconfig/bootlogo.jpg)\"\n"
                 + "echo \"logo0=$(sum_of /vendor/tvconfig/boot0.jpg)\"\n"
-                + "M=$(su 0 cat /vendor/tvconfig/boot.ini 2>/dev/null | tr -d ' \\t\\r' | grep '^MUSIC_ON=' | head -n 1)\n"
-                + "M=${M#MUSIC_ON=}; echo \"sound=${M:-none}\"\n";
+                + "there /vendor/tvconfig/boot0.mp3 && echo \"sound=$(sum_of /vendor/tvconfig/boot0.mp3)\" || echo sound=none\n";
     }
 
     /** The system partition is opened for writing only for the few seconds this takes. */
@@ -279,44 +305,41 @@ final class AmadiBootScreens {
                 + "su 0 mount -o ro,remount / || echo '(system not read-only again until the next restart)'\n";
     }
 
-    /** This partition also holds the panel settings: only the two logo pictures are touched. */
     static String logoScript(String sha) {
-        return HELPERS
-                + "D=/vendor/tvconfig; N=$D/bootlogo.new; S=u:object_r:tv_config_file:s0\n"
-                // $1 = picture, $2 = its rights, $3 = where the maker's picture is kept (once), to be able to go back.
-                + "put() {\n"
-                + "  F=$D/$1; O=$D/$3\n"
-                + "  there $F || { echo \"$1: not on this TV\"; return; }\n"
-                + "  [ \"$(sum_of $F)\" = " + sha + " ] && return\n"
-                + "  [ \"$(sum_of " + TMP_LOGO + ")\" = " + sha + " ] || { echo 'logo: copy is damaged'; return; }\n"
-                + "  there $O || { su 0 cp $F $O && su 0 chmod 644 $O && su 0 chcon $S $O; }\n"
-                + "  su 0 cp " + TMP_LOGO + " $N && su 0 chmod $2 $N && su 0 chcon $S $N && sync"
-                + " && [ \"$(sum_of $N)\" = " + sha + " ] && su 0 mv -f $N $F"
-                + " && echo \"$1: written\" || echo \"$1: write failed\"\n"
-                + "  su 0 rm -f $N\n"
-                + "}\n"
+        return putScript(TMP_LOGO, sha)
                 + "put bootlogo.jpg 666 bootlogo-maker.jpg\n"
                 + "put boot0.jpg 644 boot0-maker.jpg\n"
                 + "sync\n";
     }
 
-    /**
-     * The maker's sound (boot0.mp3), played with the first picture and cut off when Android starts:
-     * MUSIC_ON goes from 1 to 0 in boot.ini. Nothing is written if any other line would change.
-     */
-    static String soundScript() {
+    static String soundScript(String sha) {
+        return putScript(TMP_SOUND, sha)
+                + "put boot0.mp3 644 boot0-maker.mp3\n"
+                + "sync\n";
+    }
+
+    /** This partition also holds the panel settings: only the start-up pictures and sound are touched. */
+    private static String putScript(String from, String sha) {
         return HELPERS
-                + "F=/vendor/tvconfig/boot.ini; N=/vendor/tvconfig/boot.new; T=" + TMP_INI + "; S=u:object_r:tv_config_file:s0\n"
-                + "rest() { grep -v '^MUSIC_ON[ =]'; }\n"
-                + "su 0 cat $F | sed 's/^\\(MUSIC_ON *= *\\)1/\\10/' > $T\n"
-                + "if grep -q '^MUSIC_ON *= *0' $T && [ \"$(su 0 cat $F | rest)\" = \"$(rest < $T)\" ]; then\n"
-                + "  W=$(sha256sum $T | cut -d' ' -f1)\n"
-                + "  su 0 cp $T $N && su 0 chmod 644 $N && su 0 chcon $S $N && sync"
-                + " && [ \"$(sum_of $N)\" = \"$W\" ] && su 0 mv -f $N $F && echo 'sound: off' || echo 'sound: write failed'\n"
+                + "D=/vendor/tvconfig; N=$D/amadi.new; S=u:object_r:tv_config_file:s0\n"
+                // $1 = file, $2 = its rights, $3 = where the maker's file is kept (once), to be able to go back.
+                + "put() {\n"
+                + "  F=$D/$1; O=$D/$3\n"
+                + "  there $F || { echo \"$1: not on this TV\"; return; }\n"
+                + "  [ \"$(sum_of $F)\" = " + sha + " ] && return\n"
+                + "  [ \"$(sum_of " + from + ")\" = " + sha + " ] || { echo \"$1: copy is damaged\"; return; }\n"
+                + "  there $O || { su 0 cp $F $O && su 0 chmod 644 $O && su 0 chcon $S $O; }\n"
+                + "  su 0 cp " + from + " $N && su 0 chmod $2 $N && su 0 chcon $S $N && sync"
+                + " && [ \"$(sum_of $N)\" = " + sha + " ] && su 0 mv -f $N $F"
+                + " && echo \"$1: written\" || echo \"$1: write failed\"\n"
                 + "  su 0 rm -f $N\n"
-                + "else\n"
-                + "  echo 'sound: boot.ini looks different, left alone'\n"
-                + "fi\n"
+                + "}\n";
+    }
+
+    /** The maker's classes for this are in its own start-up app. */
+    static String tellScript() {
+        return "A=$(pm path com.vstv.fbhome | head -n 1); A=${A#package:}\n"
+                + "su 0 env CLASSPATH=" + TMP_ENV + ":$A timeout 40 app_process /system/bin in.amadi.Env set db_table 0 2>&1 | tail -n 2\n"
                 + "sync\n";
     }
 
