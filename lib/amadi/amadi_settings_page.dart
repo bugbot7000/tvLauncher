@@ -2,6 +2,8 @@
  * Amadi additions to Arc Launcher (GPL-3.0-or-later).
  * Passcode-protected hotel settings.
  */
+import 'dart:async';
+
 import 'package:flauncher/flauncher_channel.dart';
 import 'package:flauncher/models/app.dart';
 import 'package:flauncher/providers/apps_service.dart';
@@ -155,6 +157,8 @@ class _AmadiSettingsPageState extends State<AmadiSettingsPage> with WidgetsBindi
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _loadBootScreens();
+    // The launcher sets this up by itself: show how far it is while the page is open.
+    _bootTimer = Timer.periodic(const Duration(seconds: 3), (_) => _loadBootScreens());
     _loadOwner();
     _loadNetwork();
     _loadUpdate();
@@ -200,6 +204,7 @@ class _AmadiSettingsPageState extends State<AmadiSettingsPage> with WidgetsBindi
 
   @override
   void dispose() {
+    _bootTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     AmadiBridge.setSettingsHidden(true);
     super.dispose();
@@ -216,10 +221,12 @@ class _AmadiSettingsPageState extends State<AmadiSettingsPage> with WidgetsBindi
   }
 
   String _bootScreens = '';
+  Timer? _bootTimer;
+  bool _bootRunning = false;
 
   Future<void> _loadBootScreens() async {
     final r = await AmadiBridge.bootScreens();
-    if (mounted) setState(() => _bootScreens = r);
+    if (mounted && !_bootRunning && r != _bootScreens) setState(() => _bootScreens = r);
   }
 
   Future<void> _loadOwner() async {
@@ -420,9 +427,12 @@ class _AmadiSettingsPageState extends State<AmadiSettingsPage> with WidgetsBindi
 
           _section('System'),
           if (_bootScreens.isNotEmpty)
-            _row('Start-up logo and animation', '$_bootScreens\nSelect to set it up now. Seen from the next restart.', () async {
+            _row('Start-up logo and animation', '$_bootScreens\nDone by itself after every start. Seen from the next restart. Press OK to run it now.', () async {
+              if (_bootRunning) return;
+              _bootRunning = true;
               setState(() => _bootScreens = 'Working…');
               final r = await AmadiBridge.bootScreens(run: true);
+              _bootRunning = false;
               if (mounted) setState(() => _bootScreens = r);
             }),
           _row('Open Android settings', '', () => _openSystem(() => _channel.openSettings())),

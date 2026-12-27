@@ -46,6 +46,8 @@ final class AmadiBootScreens {
     private static final int MAX_WRITES = 18;
     /** The connection can only wait this long for the "Allow debugging?" question on the TV. */
     private static final long ANSWER_MS = 20_000;
+    /** All the work takes seconds: a connection still open after this long hangs, so it's cut and tried again. */
+    private static final long WORK_MS = 90_000;
 
     private static final String ANIMATION = "amadi_boot/bootanimation.zip";
     private static final String LOGO = "amadi_boot/bootlogo.jpg";
@@ -68,6 +70,7 @@ final class AmadiBootScreens {
         final Context c = context.getApplicationContext();
         if (!supported(c)) return;
         Thread t = new Thread(() -> {
+            if (!status(c).startsWith("ok")) report(c, "starts by itself in a few seconds");
             long waited = 0;
             for (long at : TRY_AFTER_MS) {
                 try {
@@ -117,6 +120,7 @@ final class AmadiBootScreens {
         // The launcher and its service never do this at the same time.
         try (RandomAccessFile f = new RandomAccessFile(new File(c.getNoBackupFilesDir(), "amadi_boot_screens.lock"), "rw");
              FileLock ignored = f.getChannel().lock()) {
+            if (!status(c).startsWith("ok")) report(c, "working on it");
             r = work(c, byStaff);
         } catch (Throwable t) {
             Log.w(TAG, "failed", t);
@@ -153,6 +157,16 @@ final class AmadiBootScreens {
         File animation = null, logo = null;
         Dadb d = connect(c);
         if (d == null) return "failed: the TV hasn't allowed the launcher to use ADB (\"Allow debugging?\" on the TV)";
+        final Dadb open = d;
+        final Thread cut = new Thread(() -> {
+            try {
+                Thread.sleep(WORK_MS);
+                Log.w(TAG, "no answer, closing the connection");
+                open.close();
+            } catch (Throwable ignored) {}
+        }, "amadi-boot-cut");
+        cut.setDaemon(true);
+        cut.start();
         try {
             animation = unpack(c, ANIMATION);
             logo = unpack(c, LOGO);
@@ -183,6 +197,7 @@ final class AmadiBootScreens {
             d.shell("rm -f " + TMP_ANIMATION + " " + TMP_LOGO);
             return result(d.shell(checkScript(pkg)).getAllOutput(), pkg, animationSha, logoSha, oneLine(out.toString()));
         } finally {
+            cut.interrupt();
             if (animation != null) animation.delete();
             if (logo != null) logo.delete();
             try { d.close(); } catch (Throwable ignored) {}

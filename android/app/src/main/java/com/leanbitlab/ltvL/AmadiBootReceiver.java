@@ -14,6 +14,8 @@ public class AmadiBootReceiver extends BroadcastReceiver {
         String action = intent.getAction();
         if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {
             final Context app = context.getApplicationContext();
+            // The update ended the service too: don't wait for someone to open the home screen.
+            AmadiWifiService.start(app);
             final PendingResult done = goAsync();
             new Thread(() -> {
                 try {
