@@ -1,7 +1,9 @@
 /*
  * Amadi additions to Arc Launcher (GPL-3.0-or-later).
  * Amadi start-up screens on the MediaTek room TVs (MT9255T and MT9255L), and only on those:
- *  - the first still picture ("SMART TV"): /vendor/tvconfig/bootlogo.jpg,
+ *  - the first still picture ("SMART TV"): /vendor/tvconfig/bootlogo.jpg, and boot0.jpg next to it,
+ *    which boot.ini names as the logo. With only bootlogo.jpg replaced, a TV kept showing the maker's
+ *    logo; on the TV where ours showed, both were replaced.
  *  - the animation after it: /product/media/bootanimation.zip, which Android looks for before
  *    the maker's own one in /system/media (that one is left as it is),
  *  - the TV opens our launcher after starting, not the last used HDMI or AV input: the maker's
@@ -13,7 +15,7 @@
  * or the new file, never half of one. Seen from the TV's next restart on.
  *
  * To undo: delete /system/product/media/bootanimation.zip, put bootlogo-maker.jpg back as
- * bootlogo.jpg, and "settings put global auto_start_activity NULL".
+ * bootlogo.jpg and boot0-maker.jpg as boot0.jpg, and "settings put global auto_start_activity NULL".
  * Log tag: AmadiBootScreens.
  */
 package com.omeda.arc;
@@ -160,7 +162,7 @@ final class AmadiBootScreens {
             String state = d.shell(checkScript(pkg)).getAllOutput();
             if (!state.contains("root=0")) return "failed: no root on this TV, pictures left alone. " + oneLine(state);
             boolean needAnimation = !state.contains("animation=" + animationSha);
-            boolean needLogo = !state.contains("logo=" + logoSha);
+            boolean needLogo = !logoInPlace(state, logoSha);
             if (!needAnimation && !needLogo) return result(state, pkg, animationSha, logoSha, "nothing to change");
 
             SharedPreferences p = c.getSharedPreferences("amadi_boot_screens", Context.MODE_PRIVATE);
@@ -189,9 +191,13 @@ final class AmadiBootScreens {
 
     /** Only what was read back from the TV counts. */
     private static String result(String state, String pkg, String animationSha, String logoSha, String did) {
-        boolean a = state.contains("animation=" + animationSha), l = state.contains("logo=" + logoSha), f = state.contains("first=" + pkg);
+        boolean a = state.contains("animation=" + animationSha), l = logoInPlace(state, logoSha), f = state.contains("first=" + pkg);
         return (a && l && f ? "ok" : "failed") + ": logo " + (l ? "yes" : "NO") + ", animation " + (a ? "yes" : "NO")
                 + ", opens our launcher " + (f ? "yes" : "NO") + ". " + did;
+    }
+
+    private static boolean logoInPlace(String state, String sha) {
+        return state.contains("logo=" + sha) && state.contains("logo0=" + sha);
     }
 
     private static String oneLine(String s) {
@@ -222,7 +228,8 @@ final class AmadiBootScreens {
                 + "echo \"first=$(settings get global auto_start_activity)\"\n"
                 + "echo \"root=$(su 0 id -u 2>/dev/null)\"\n"
                 + "echo \"animation=$(sum_of /system/product/media/bootanimation.zip)\"\n"
-                + "echo \"logo=$(sum_of /vendor/tvconfig/bootlogo.jpg)\"\n";
+                + "echo \"logo=$(sum_of /vendor/tvconfig/bootlogo.jpg)\"\n"
+                + "echo \"logo0=$(sum_of /vendor/tvconfig/boot0.jpg)\"\n";
     }
 
     /** The system partition is opened for writing only for the few seconds this takes. */
@@ -246,21 +253,24 @@ final class AmadiBootScreens {
                 + "su 0 mount -o ro,remount / || echo '(system not read-only again until the next restart)'\n";
     }
 
-    /** This partition also holds the panel settings: only the one picture is touched. */
+    /** This partition also holds the panel settings: only the two logo pictures are touched. */
     static String logoScript(String sha) {
         return HELPERS
-                + "D=/vendor/tvconfig; N=$D/bootlogo.new; O=$D/bootlogo-maker.jpg; S=u:object_r:tv_config_file:s0\n"
+                + "D=/vendor/tvconfig; N=$D/bootlogo.new; S=u:object_r:tv_config_file:s0\n"
+                // $1 = picture, $2 = its rights, $3 = where the maker's picture is kept (once), to be able to go back.
                 + "put() {\n"
-                + "  there $D/bootlogo.jpg || { echo 'logo: not kept here on this TV'; return; }\n"
+                + "  F=$D/$1; O=$D/$3\n"
+                + "  there $F || { echo \"$1: not on this TV\"; return; }\n"
+                + "  [ \"$(sum_of $F)\" = " + sha + " ] && return\n"
                 + "  [ \"$(sum_of " + TMP_LOGO + ")\" = " + sha + " ] || { echo 'logo: copy is damaged'; return; }\n"
-                // The maker's picture is kept once, to be able to go back.
-                + "  there $O || { su 0 cp $D/bootlogo.jpg $O && su 0 chmod 644 $O && su 0 chcon $S $O; }\n"
-                + "  su 0 cp " + TMP_LOGO + " $N && su 0 chmod 666 $N && su 0 chcon $S $N && sync"
-                + " && [ \"$(sum_of $N)\" = " + sha + " ] && su 0 mv -f $N $D/bootlogo.jpg"
-                + " && echo 'logo: written' || echo 'logo: write failed'\n"
+                + "  there $O || { su 0 cp $F $O && su 0 chmod 644 $O && su 0 chcon $S $O; }\n"
+                + "  su 0 cp " + TMP_LOGO + " $N && su 0 chmod $2 $N && su 0 chcon $S $N && sync"
+                + " && [ \"$(sum_of $N)\" = " + sha + " ] && su 0 mv -f $N $F"
+                + " && echo \"$1: written\" || echo \"$1: write failed\"\n"
                 + "  su 0 rm -f $N\n"
                 + "}\n"
-                + "put\n"
+                + "put bootlogo.jpg 666 bootlogo-maker.jpg\n"
+                + "put boot0.jpg 644 boot0-maker.jpg\n"
                 + "sync\n";
     }
 }
