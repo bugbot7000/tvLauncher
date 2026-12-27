@@ -210,11 +210,13 @@ final class AmadiBootScreens {
 
     // ------------------------------------------------------------------ on the TV
 
-    private static final String HASH = "sum_of() { su 0 sha256sum \"$1\" 2>/dev/null | cut -d' ' -f1; }\n";
+    private static final String HELPERS = "sum_of() { su 0 sha256sum \"$1\" 2>/dev/null | cut -d' ' -f1; }\n"
+            // su runs programs only: "test" is part of the shell on these TVs, "ls" is a program.
+            + "there() { su 0 ls \"$1\" >/dev/null 2>&1; }\n";
 
     /** Sets the app the TV opens first, and prints what is on the TV now. */
     static String checkScript(String pkg) {
-        return HASH
+        return HELPERS
                 + "[ \"$(settings get global auto_start_activity)\" = " + pkg + " ]"
                 + " || settings put global auto_start_activity " + pkg + "\n"
                 + "echo \"first=$(settings get global auto_start_activity)\"\n"
@@ -225,7 +227,7 @@ final class AmadiBootScreens {
 
     /** The system partition is opened for writing only for the few seconds this takes. */
     static String animationScript(String sha) {
-        return HASH
+        return HELPERS
                 + "D=/system/product/media; N=$D/bootanimation.new; S=u:object_r:system_file:s0\n"
                 + "put() {\n"
                 + "  [ \"$(sum_of " + TMP_ANIMATION + ")\" = " + sha + " ] || { echo 'animation: copy is damaged'; return; }\n"
@@ -246,13 +248,13 @@ final class AmadiBootScreens {
 
     /** This partition also holds the panel settings: only the one picture is touched. */
     static String logoScript(String sha) {
-        return HASH
+        return HELPERS
                 + "D=/vendor/tvconfig; N=$D/bootlogo.new; O=$D/bootlogo-maker.jpg; S=u:object_r:tv_config_file:s0\n"
                 + "put() {\n"
-                + "  su 0 test -f $D/bootlogo.jpg || { echo 'logo: not kept here on this TV'; return; }\n"
+                + "  there $D/bootlogo.jpg || { echo 'logo: not kept here on this TV'; return; }\n"
                 + "  [ \"$(sum_of " + TMP_LOGO + ")\" = " + sha + " ] || { echo 'logo: copy is damaged'; return; }\n"
                 // The maker's picture is kept once, to be able to go back.
-                + "  su 0 test -f $O || { su 0 cp $D/bootlogo.jpg $O && su 0 chmod 644 $O && su 0 chcon $S $O; }\n"
+                + "  there $O || { su 0 cp $D/bootlogo.jpg $O && su 0 chmod 644 $O && su 0 chcon $S $O; }\n"
                 + "  su 0 cp " + TMP_LOGO + " $N && su 0 chmod 666 $N && su 0 chcon $S $N && sync"
                 + " && [ \"$(sum_of $N)\" = " + sha + " ] && su 0 mv -f $N $D/bootlogo.jpg"
                 + " && echo 'logo: written' || echo 'logo: write failed'\n"
