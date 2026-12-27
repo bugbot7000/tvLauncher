@@ -2,7 +2,7 @@
  * Amadi additions to Arc Launcher (GPL-3.0-or-later).
  * Amadi start-up screens on the MediaTek room TVs (MT9255T and MT9255L), and only on those:
  *  - the first still picture ("SMART TV"): /vendor/tvconfig/bootlogo.jpg, and boot0.jpg next to it,
- *    which boot.ini names as the logo. With only bootlogo.jpg replaced, a TV kept showing the maker's
+ *    which boot.ini names as the logo; and the maker's sound with it (MUSIC_ON in boot.ini). With only bootlogo.jpg replaced, a TV kept showing the maker's
  *    logo; on the TV where ours showed, both were replaced.
  *  - the animation after it: /product/media/bootanimation.zip, which Android looks for before
  *    the maker's own one in /system/media (that one is left as it is),
@@ -15,7 +15,7 @@
  * or the new file, never half of one. Seen from the TV's next restart on.
  *
  * To undo: delete /system/product/media/bootanimation.zip, put bootlogo-maker.jpg back as
- * bootlogo.jpg and boot0-maker.jpg as boot0.jpg, and "settings put global auto_start_activity NULL".
+ * bootlogo.jpg and boot0-maker.jpg as boot0.jpg, set MUSIC_ON = 1 in boot.ini, and "settings put global auto_start_activity NULL".
  * Log tag: AmadiBootScreens.
  */
 package com.omeda.arc;
@@ -52,6 +52,7 @@ final class AmadiBootScreens {
     private static final String ANIMATION = "amadi_boot/bootanimation.zip";
     private static final String LOGO = "amadi_boot/bootlogo.jpg";
     private static final String TMP_ANIMATION = "/data/local/tmp/amadi-boot-animation";
+    private static final String TMP_INI = "/data/local/tmp/amadi-boot-ini";
     private static final String TMP_LOGO = "/data/local/tmp/amadi-boot-logo";
 
     private AmadiBootScreens() {}
@@ -176,11 +177,11 @@ final class AmadiBootScreens {
             String state = d.shell(checkScript(pkg)).getAllOutput();
             if (!state.contains("root=0")) return "failed: no root on this TV, pictures left alone. " + oneLine(state);
             boolean needAnimation = !state.contains("animation=" + animationSha);
-            boolean needLogo = !logoInPlace(state, logoSha);
-            if (!needAnimation && !needLogo) return result(state, pkg, animationSha, logoSha, "nothing to change");
+            boolean needLogo = !logoInPlace(state, logoSha), needSound = !soundOff(state);
+            if (!needAnimation && !needLogo && !needSound) return result(state, pkg, animationSha, logoSha, "nothing to change");
 
             SharedPreferences p = c.getSharedPreferences("amadi_boot_screens", Context.MODE_PRIVATE);
-            String version = animationSha + logoSha;
+            String version = animationSha + logoSha + "+sound";
             int writes = version.equals(p.getString("version", "")) && !byStaff ? p.getInt("writes", 0) : 0;
             if (writes >= MAX_WRITES) return "failed: gave up after " + writes + " tries. " + oneLine(state);
             p.edit().putString("version", version).putInt("writes", writes + 1).commit();
@@ -194,7 +195,9 @@ final class AmadiBootScreens {
                 d.push(logo, TMP_LOGO, 0644, System.currentTimeMillis());
                 out.append(d.shell(logoScript(logoSha)).getAllOutput());
             }
-            d.shell("rm -f " + TMP_ANIMATION + " " + TMP_LOGO);
+            if (needSound) out.append(d.shell(soundScript()).getAllOutput());
+            if (needLogo || needSound) out.append(d.shell(saveScript()).getAllOutput());
+            d.shell("rm -f " + TMP_ANIMATION + " " + TMP_LOGO + " " + TMP_INI);
             return result(d.shell(checkScript(pkg)).getAllOutput(), pkg, animationSha, logoSha, oneLine(out.toString()));
         } finally {
             cut.interrupt();
@@ -207,12 +210,18 @@ final class AmadiBootScreens {
     /** Only what was read back from the TV counts. */
     private static String result(String state, String pkg, String animationSha, String logoSha, String did) {
         boolean a = state.contains("animation=" + animationSha), l = logoInPlace(state, logoSha), f = state.contains("first=" + pkg);
-        return (a && l && f ? "ok" : "failed") + ": logo " + (l ? "yes" : "NO") + ", animation " + (a ? "yes" : "NO")
-                + ", opens our launcher " + (f ? "yes" : "NO") + ". " + did;
+        boolean s = soundOff(state);
+        return (a && l && f && s ? "ok" : "failed") + ": logo " + (l ? "yes" : "NO") + ", animation " + (a ? "yes" : "NO")
+                + ", start-up sound off " + (s ? "yes" : "NO") + ", opens our launcher " + (f ? "yes" : "NO") + ". " + did;
     }
 
     private static boolean logoInPlace(String state, String sha) {
         return state.contains("logo=" + sha) && state.contains("logo0=" + sha);
+    }
+
+    /** "none": this TV has no such setting. */
+    private static boolean soundOff(String state) {
+        return state.contains("sound=0") || state.contains("sound=none");
     }
 
     private static String oneLine(String s) {
@@ -244,7 +253,9 @@ final class AmadiBootScreens {
                 + "echo \"root=$(su 0 id -u 2>/dev/null)\"\n"
                 + "echo \"animation=$(sum_of /system/product/media/bootanimation.zip)\"\n"
                 + "echo \"logo=$(sum_of /vendor/tvconfig/bootlogo.jpg)\"\n"
-                + "echo \"logo0=$(sum_of /vendor/tvconfig/boot0.jpg)\"\n";
+                + "echo \"logo0=$(sum_of /vendor/tvconfig/boot0.jpg)\"\n"
+                + "M=$(su 0 cat /vendor/tvconfig/boot.ini 2>/dev/null | tr -d ' \\t\\r' | grep '^MUSIC_ON=' | head -n 1)\n"
+                + "M=${M#MUSIC_ON=}; echo \"sound=${M:-none}\"\n";
     }
 
     /** The system partition is opened for writing only for the few seconds this takes. */
@@ -287,5 +298,41 @@ final class AmadiBootScreens {
                 + "put bootlogo.jpg 666 bootlogo-maker.jpg\n"
                 + "put boot0.jpg 644 boot0-maker.jpg\n"
                 + "sync\n";
+    }
+
+    /**
+     * The maker's sound (boot0.mp3), played with the first picture and cut off when Android starts:
+     * MUSIC_ON goes from 1 to 0 in boot.ini. Nothing is written if any other line would change.
+     */
+    static String soundScript() {
+        return HELPERS
+                + "F=/vendor/tvconfig/boot.ini; N=/vendor/tvconfig/boot.new; T=" + TMP_INI + "; S=u:object_r:tv_config_file:s0\n"
+                + "rest() { grep -v '^MUSIC_ON[ =]'; }\n"
+                + "su 0 cat $F | sed 's/^\\(MUSIC_ON *= *\\)1/\\10/' > $T\n"
+                + "if grep -q '^MUSIC_ON *= *0' $T && [ \"$(su 0 cat $F | rest)\" = \"$(rest < $T)\" ]; then\n"
+                + "  W=$(sha256sum $T | cut -d' ' -f1)\n"
+                + "  su 0 cp $T $N && su 0 chmod 644 $N && su 0 chcon $S $N && sync"
+                + " && [ \"$(sum_of $N)\" = \"$W\" ] && su 0 mv -f $N $F && echo 'sound: off' || echo 'sound: write failed'\n"
+                + "  su 0 rm -f $N\n"
+                + "else\n"
+                + "  echo 'sound: boot.ini looks different, left alone'\n"
+                + "fi\n"
+                + "sync\n";
+    }
+
+    /**
+     * The first picture and sound are read before Android runs, straight from the disk: what is only
+     * in the partition's journal isn't seen until the start after next. Read-only for a moment makes
+     * Android finish the journal. If the partition is in use this does nothing, and it's one start later.
+     */
+    static String saveScript() {
+        return "P=/vendor/tvconfig\n"
+                + "sync\n"
+                + "if su 0 mount -o ro,remount $P; then\n"
+                + "  su 0 mount -o rw,remount $P || { sleep 1; su 0 mount -o rw,remount $P; } || echo '(tvconfig read-only until the next restart)'\n"
+                + "  echo 'saved to disk'\n"
+                + "else\n"
+                + "  echo 'seen after a second restart'\n"
+                + "fi\n";
     }
 }

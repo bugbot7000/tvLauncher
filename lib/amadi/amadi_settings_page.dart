@@ -427,7 +427,7 @@ class _AmadiSettingsPageState extends State<AmadiSettingsPage> with WidgetsBindi
 
           _section('System'),
           if (_bootScreens.isNotEmpty)
-            _row('Start-up logo and animation', '$_bootScreens\nDone by itself after every start. Seen from the next restart. Press OK to run it now.', () async {
+            _row('Start-up logo, animation and sound', '$_bootScreens\nDone by itself after every start. Seen from the next restart. Press OK to run it now.', () async {
               if (_bootRunning) return;
               _bootRunning = true;
               setState(() => _bootScreens = 'Working…');
