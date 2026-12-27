@@ -274,6 +274,8 @@ public final class AmadiBridge {
                     boolean due = introDue(activity);
                     if (due) {
                         activity.getSharedPreferences("amadi_welcome", Context.MODE_PRIVATE).edit().putInt("intro", bootCount(activity)).commit();
+                        // First down to the power-on volume: never as loud as the last guest left it.
+                        AmadiWifiService.applyStartVolume(activity);
                         AmadiStartSound.play();
                     }
                     result.success(due);
