@@ -22,6 +22,7 @@ public class AmadiWifiService extends Service {
     private android.os.HandlerThread lockThread;
     private android.content.BroadcastReceiver volumeChanged;
     private AmadiWifiOn wifiOn;
+    private AmadiWifiMove wifiMove;
     private AmadiPictureSound pictureSound;
     private AmadiHealth health;
 
@@ -70,8 +71,14 @@ public class AmadiWifiService extends Service {
     }
 
     public static void start(Context c) {
+        start(c, false);
+    }
+
+    /** moveWifi: also join the hotel's own Wi-Fi straight away. */
+    static void start(Context c, boolean moveWifi) {
         try {
             Intent i = new Intent(c, AmadiWifiService.class);
+            if (moveWifi) i.putExtra("wifimove", true);
             if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i); else c.startService(i);
         } catch (Throwable ignored) {}
     }
@@ -97,6 +104,9 @@ public class AmadiWifiService extends Service {
         // Some TVs switch Wi-Fi off after a cold boot: switch it back on.
         wifiOn = new AmadiWifiOn(this);
         wifiOn.start();
+        // From the guests' Wi-Fi to the hotel's own network.
+        wifiMove = new AmadiWifiMove(this);
+        wifiMove.start();
         // Android has just re-linked the launcher's folder (boot or update): save that to disk now,
         // so a power cut can't lock the launcher out of it.
         new Thread(AmadiDataRepair::flush).start();
@@ -151,6 +161,7 @@ public class AmadiWifiService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && intent.getBooleanExtra("wifimove", false)) wifiMove.now();
         return START_STICKY;
     }
 
@@ -158,6 +169,7 @@ public class AmadiWifiService extends Service {
     public void onDestroy() {
         if (screenOn != null) try { unregisterReceiver(screenOn); } catch (Throwable ignored) {}
         if (wifiOn != null) wifiOn.stop();
+        if (wifiMove != null) wifiMove.stop();
         if (pictureSound != null) pictureSound.stop();
         if (health != null) health.stop();
         if (lock != null && lock.isHeld()) lock.release();

@@ -36,7 +36,7 @@ public final class AmadiDeviceOwner {
     public static final String TV_SETTINGS = "com.android.tv.settings";
     private static final String PREFS = "amadi_owner";
     private static final String KEY_LAST_SIGNOUT = "last_signout";
-    public static final String STAFF_SSID = "Amadi_Staff";
+    public static final String STAFF_SSID = "Staff_Wi-Fi";
     private static final long DAY_MS = 24L * 60 * 60 * 1000;
 
     private AmadiDeviceOwner() {}
@@ -73,8 +73,7 @@ public final class AmadiDeviceOwner {
         try { grantSelf(c); } catch (Exception ignored) {}
         try { lockHome(c); } catch (Exception ignored) {}
         try { setSettingsHidden(c, true); } catch (Exception ignored) {}
-        // Wi-Fi networks are left to Android: the launcher never removes, picks or forces one.
-        // It only switches Wi-Fi back on when it's off (AmadiWifiOn).
+        // Wi-Fi: only AmadiWifiMove (joins Staff_Wi-Fi) and AmadiWifiOn (switches Wi-Fi back on) touch it.
     }
 
     /** The volume-cap service was removed; take it off the TV's accessibility list (keeps the TV's own). */

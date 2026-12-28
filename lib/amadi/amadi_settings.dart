@@ -164,10 +164,10 @@ class AmadiSettings extends ChangeNotifier {
   String get restaurant => _s('restaurant', 'Dial 77');
   Future<void> setRestaurant(String v) => _set('restaurant', v.trim());
 
-  String get wifiSsid => _s('wifi_ssid', 'Amadi_Staff');
+  String get wifiSsid => _s('wifi_ssid', 'Staff_Wi-Fi');
   Future<void> setWifiSsid(String v) => _set('wifi_ssid', v.trim());
 
-  String get wifiPassword => _s('wifi_password', 'beach12345');
+  String get wifiPassword => _s('wifi_password', 'beach1234');
   Future<void> setWifiPassword(String v) => _set('wifi_password', v);
 
   String get fallbackSsid => _s('fallback_ssid', 'Amadi_Guest');

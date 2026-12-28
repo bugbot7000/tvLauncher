@@ -5,6 +5,7 @@
  * and to update the launcher right away (from a Mac):  ... --ez update true
  * and on CVTE (Onwa) TVs, set Power Mode to Bootup:     ... --ez poweron true
  * and to put the Amadi start-up screens on right away (MT9255T/L; logs AmadiBootScreens): ... --ez bootscreens true
+ * and to join the hotel's own Wi-Fi right away (result: settings get global amadi_wifi_move): ... --ez wifimove true
  * Setting the room from the Mac (find-tvs / set-room) also updates the running launcher,
  * the TV name and the sheet's TVs tab, so the 15-minute sheet check doesn't put it back.
  * Protected by the DUMP permission, which only the ADB shell (not apps) holds.
@@ -40,6 +41,7 @@ public class AmadiSetupReceiver extends BroadcastReceiver {
         if (roomSet) AmadiBridge.roomChangedFromAdb();
         if (intent.getBooleanExtra("update", false)) AmadiUpdater.checkAsync(context, true);
         if (intent.getBooleanExtra("poweron", false)) AmadiCvtePower.applyAsync(context);
+        if (intent.getBooleanExtra("wifimove", false)) AmadiWifiService.start(context.getApplicationContext(), true);
         if (intent.getBooleanExtra("bootscreens", false)) {
             final Context app = context.getApplicationContext();
             new Thread(() -> AmadiBootScreens.apply(app, true)).start();
