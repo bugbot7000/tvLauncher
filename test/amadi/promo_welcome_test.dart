@@ -131,7 +131,6 @@ void main() {
       await settle(60);
       expect(_painter<SceneInfoPainter>(tester).seconds(), greaterThan(kPulseAt));
       expect(find.text('Dinner by the sea'), findsOneWidget);
-      expect(poster().full, isFalse);
       expect(FocusManager.instance.primaryFocus?.debugLabel, 'amadi-dock-0');
       expect(_painter<SceneDockPainter>(tester).dock!.place, ScenePlace.besidePromo);
       expect(tester.takeException(), isNull);

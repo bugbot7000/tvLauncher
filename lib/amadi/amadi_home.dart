@@ -91,14 +91,11 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
   // The promos on the right; with none, the home screen is in the middle.
   List<Promo> _promos = const [];
   late final AnimationController _homeFade;
-  final GlobalKey<PromoPosterState> _poster = GlobalKey();
-  final FocusNode _posterFocus = FocusNode(debugLabel: 'amadi-promo');
-  bool _posterFull = false;
 
   /// False while an app is in front.
   bool _front = true;
 
-  // Which app is selected (-1: the promo), and how far each tile has grown (0..1).
+  // Which app is selected, and how far each tile has grown (0..1).
   late final AnimationController _select;
   int _selected = 0;
   List<double> _from = const [1, 0, 0, 0];
@@ -398,11 +395,6 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
         }
         _sheetScale = k;
         _place = place;
-        if (moves && place == ScenePlace.normal) {
-          _posterFull = false;
-          // The promo under focus is gone.
-          if (!_welcome && _selected < 0) _firstTileFocus.requestFocus();
-        }
       });
       if (fade) _homeFade.forward();
     } finally {
@@ -460,7 +452,6 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     Navigator.of(context).popUntil((r) => r.isFirst);
     setState(() {
       _welcome = true;
-      _posterFull = false;
       _now = DateTime.now();
     });
     _touch();
@@ -635,7 +626,6 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
       im?.dispose();
     }
     _rootFocus.dispose();
-    _posterFocus.dispose();
     for (final n in _tileFocus) {
       n.dispose();
     }
@@ -644,7 +634,6 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
 
   // ------------------------------------------------------------------ build
 
-  /// An app of the dock, or -1 for the promo.
   void _onTileFocused(int i) {
     if (_selected == i) return;
     _from = _weights();
@@ -694,13 +683,10 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     // Kept until the poster has faded away.
     if (promos.isNotEmpty) _promos = promos;
     final besidePromo = _place == ScenePlace.besidePromo;
-    final promoOn = besidePromo && promos.isNotEmpty && _front && !_posterFull && !_offWarning && (ModalRoute.isCurrentOf(context) ?? true);
+    final promoOn = besidePromo && promos.isNotEmpty && _front && !_offWarning && (ModalRoute.isCurrentOf(context) ?? true);
     WidgetsBinding.instance.addPostFrameCallback((_) => _tellPromo(promoOn));
     return PopScope(
       canPop: false,
-      onPopInvokedWithResult: (_, __) {
-        if (_posterFull) setState(() => _posterFull = false);
-      },
       child: Focus(
         focusNode: _rootFocus,
         autofocus: true,
@@ -797,12 +783,8 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
                                   opacity: _introLate,
                                   child: RepaintBoundary(
                                   child: PromoPoster(
-                                    key: _poster,
                                     promos: _promos,
                                     active: _front && !_introOn && !_offWarning && (ModalRoute.isCurrentOf(context) ?? true),
-                                    selected: _posterSelected,
-                                    full: _posterFull,
-                                    onTap: _togglePoster,
                                   ),
                                   ),
                                 ),
@@ -835,16 +817,6 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     final apps = context.watch<AppsService>().applications;
     final places = DockSheet.layout([for (var i = 0; i < kDockSlots.length; i++) i == 0 ? 1 : 0], place: _place);
     return Stack(children: [
-      if (_place == ScenePlace.besidePromo)
-        Focus(
-          focusNode: _posterFocus,
-          onFocusChange: (f) {
-            if (f) _onTileFocused(-1);
-            setState(() => _posterSelected = f);
-          },
-          onKeyEvent: (_, event) => _onPosterKey(event),
-          child: const SizedBox(),
-        ),
       for (var i = 0; i < kDockSlots.length; i++)
         Positioned.fromRect(
           rect: places[i],
@@ -868,11 +840,8 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     if (event is KeyUpEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
     if (key == LogicalKeyboardKey.arrowRight) {
-      if (i < kDockSlots.length - 1) {
-        _tileFocus[i + 1].requestFocus();
-      } else if (_place == ScenePlace.besidePromo) {
-        _posterFocus.requestFocus();
-      }
+      // The promo beside the apps is only to look at: it can't be selected.
+      if (i < kDockSlots.length - 1) _tileFocus[i + 1].requestFocus();
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowLeft) {
@@ -890,10 +859,6 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
   }
 
   static final _okKeys = {LogicalKeyboardKey.select, LogicalKeyboardKey.enter, LogicalKeyboardKey.numpadEnter, LogicalKeyboardKey.gameButtonA};
-  static final _backKeys = {LogicalKeyboardKey.goBack, LogicalKeyboardKey.escape, LogicalKeyboardKey.browserBack};
-
-  /// The promo: left goes back to the apps, OK shows it on the full screen.
-  bool _posterSelected = false;
 
   /// Message cards (sunset, restaurant, quiet hours) take the promo's place while it shows.
   bool? _toldPromo;
@@ -902,27 +867,6 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     if (on == _toldPromo) return;
     _toldPromo = on;
     AmadiBridge.besidePromo(on);
-  }
-
-  void _togglePoster() => setState(() => _posterFull = !_posterFull);
-
-  KeyEventResult _onPosterKey(KeyEvent event) {
-    final key = event.logicalKey;
-    if (event is KeyUpEvent) return KeyEventResult.ignored;
-    if (event is KeyDownEvent && (_okKeys.contains(key) || (_posterFull && _backKeys.contains(key)))) {
-      _togglePoster();
-      return KeyEventResult.handled;
-    }
-    if (key == LogicalKeyboardKey.arrowLeft || key == LogicalKeyboardKey.arrowRight) {
-      if (_posterFull) {
-        _poster.currentState?.step(key == LogicalKeyboardKey.arrowRight ? 1 : -1);
-      } else if (key == LogicalKeyboardKey.arrowLeft) {
-        _tileFocus[kDockSlots.length - 1].requestFocus();
-      }
-      return KeyEventResult.handled;
-    }
-    if (key == LogicalKeyboardKey.arrowUp || key == LogicalKeyboardKey.arrowDown) return KeyEventResult.handled;
-    return KeyEventResult.ignored;
   }
 
   void _open(DockSlot slot, List<App> apps, AmadiSettings settings) {

@@ -4,7 +4,7 @@
  *   am broadcast -f 32 -n in.amadi.tvlauncher/com.omeda.arc.AmadiSetupReceiver --es room 207 --ez setup true
  * and to update the launcher right away (from a Mac):  ... --ez update true
  * and on CVTE (Onwa) TVs, set Power Mode to Bootup:     ... --ez poweron true
- * and to put the Amadi start-up screens on right away (MT9255T/L; logs AmadiBootScreens): ... --ez bootscreens true
+ * and to put the Amadi start-up screens on right away (MT9255T/L and Bluey; logs AmadiBootScreens): ... --ez bootscreens true
  * Setting the room from the Mac (find-tvs / set-room) also updates the running launcher,
  * the TV name and the sheet's TVs tab, so the 15-minute sheet check doesn't put it back.
  * Protected by the DUMP permission, which only the ADB shell (not apps) holds.

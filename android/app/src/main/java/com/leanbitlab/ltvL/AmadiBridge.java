@@ -84,7 +84,7 @@ public final class AmadiBridge {
                     break;
                 }
                 case "bootScreens": {
-                    // Start-up logo, animation and home screen first (MT9255T/L); "" on other TVs.
+                    // Start-up logo, animation and home screen first (MT9255T/L and Bluey); "" on other TVs.
                     final boolean run = Boolean.TRUE.equals(call.argument("run"));
                     new Thread(() -> {
                         if (run) AmadiBootScreens.apply(activity, true);

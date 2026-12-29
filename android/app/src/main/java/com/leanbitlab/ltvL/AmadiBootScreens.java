@@ -1,6 +1,7 @@
 /*
  * Amadi additions to Arc Launcher (GPL-3.0-or-later).
- * Amadi start-up screens on the MediaTek room TVs (MT9255T and MT9255L), and only on those:
+ * Amadi start-up screens on the MediaTek room TVs (MT9255T and MT9255L) and on Bluey (hi352t, below).
+ * On the MediaTek ones:
  *  - the first still picture ("SMART TV"): /vendor/tvconfig/bootlogo.jpg, and boot0.jpg next to it,
  *    which boot.ini names as the logo; and the maker's sound with it (boot0.mp3, replaced by a
  *    silent one). The start-up program shows its own stored copy of these files and only reads
@@ -11,12 +12,21 @@
  *  - the TV opens our launcher after starting, not the last used HDMI or AV input: the maker's
  *    start-up app (com.vstv.fbhome) first opens the app named in "auto_start_activity".
  *
+ * On Bluey (HiSilicon Hi3751):
+ *  - the first still picture is a JPEG inside the "logo" partition: 8192 bytes of header, which hold
+ *    its length at 0x78, then the picture. Ours is smaller than the maker's, so it is written over it
+ *    (filled up with zeros to the same length) and the header is never touched. Any other layout is
+ *    left alone. A picture cut off by a power cut is written again at the next start,
+ *  - the animation: /atv/bootvideo/bootanimation.zip, where this firmware looks for it,
+ *  - no start-up sound to silence, and it opens our launcher already.
+ *  The maker's own files are not kept (Boss, Dec 29 2026).
+ *
  * Done 15 seconds after every start, over the TV's own ADB, and tried again later if that fails.
  * The last result is shown in the hotel settings ("Start-up logo, animation and sound").
  * Files are written only if they aren't ours yet: first next to the old one, checked, saved to disk, then renamed over it. A power cut leaves either the old
  * or the new file, never half of one. Seen from the TV's next restart on.
  *
- * To undo: delete /system/product/media/bootanimation.zip, put bootlogo-maker.jpg back as
+ * To undo on the MediaTek ones: delete /system/product/media/bootanimation.zip, put bootlogo-maker.jpg back as
  * bootlogo.jpg, boot0-maker.jpg as boot0.jpg and boot0-maker.mp3 as boot0.mp3, set db_table to 0,
  * and "settings put global auto_start_activity NULL".
  * Log tag: AmadiBootScreens.
@@ -54,6 +64,8 @@ final class AmadiBootScreens {
 
     private static final String ANIMATION = "amadi_boot/bootanimation.zip";
     private static final String LOGO = "amadi_boot/bootlogo.jpg";
+    /** The same picture in a smaller file, to fit over the maker's one. */
+    private static final String BLUEY_LOGO = "amadi_boot/bluey-logo.jpg";
     private static final String SOUND = "amadi_boot/bootsound.mp3";
     private static final String ENV = "amadi_boot/env.jar";
     private static final String TMP_ANIMATION = "/data/local/tmp/amadi-boot-animation";
@@ -63,7 +75,12 @@ final class AmadiBootScreens {
 
     private AmadiBootScreens() {}
 
+    private static boolean bluey() {
+        return "hi352t".equalsIgnoreCase(Build.MODEL);
+    }
+
     static boolean supported(Context c) {
+        if (bluey()) return true;
         if (!"mt9255t".equalsIgnoreCase(Build.MODEL) && !"mt9255l".equalsIgnoreCase(Build.MODEL)) return false;
         try {
             c.getPackageManager().getPackageInfo("com.vstv.fbhome", 0);
@@ -122,7 +139,7 @@ final class AmadiBootScreens {
     /** Blocking. Starts with "ok" when everything is in place. byStaff: also after too many failed tries. */
     static synchronized String apply(Context context, boolean byStaff) {
         final Context c = context.getApplicationContext();
-        if (!supported(c)) return "not an MT9255T or MT9255L, left alone";
+        if (!supported(c)) return "not an MT9255T, MT9255L or Bluey, left alone";
         String r;
         // The launcher and its service never do this at the same time.
         try (RandomAccessFile f = new RandomAccessFile(new File(c.getNoBackupFilesDir(), "amadi_boot_screens.lock"), "rw");
@@ -176,6 +193,10 @@ final class AmadiBootScreens {
         cut.start();
         try {
             animation = unpack(c, ANIMATION);
+            if (bluey()) {
+                logo = unpack(c, BLUEY_LOGO);
+                return workBluey(c, d, animation, logo, byStaff);
+            }
             logo = unpack(c, LOGO);
             sound = unpack(c, SOUND);
             env = unpack(c, ENV);
@@ -232,6 +253,40 @@ final class AmadiBootScreens {
             if (env != null) env.delete();
             try { d.close(); } catch (Throwable ignored) {}
         }
+    }
+
+    private static String workBluey(Context c, Dadb d, File animation, File logo, boolean byStaff) throws Exception {
+        String animationSha = AmadiUpdater.sha256(animation), logoSha = AmadiUpdater.sha256(logo);
+        long size = logo.length();
+        SharedPreferences p = c.getSharedPreferences("amadi_boot_screens", Context.MODE_PRIVATE);
+
+        String state = d.shell(blueyCheckScript(size)).getAllOutput();
+        if (!state.contains("root=0")) return "failed: no root on this TV, pictures left alone. " + oneLine(state);
+        boolean needAnimation = !state.contains("animation=" + animationSha), needLogo = !state.contains("logo=" + logoSha);
+        if (!needAnimation && !needLogo) return blueyResult(state, animationSha, logoSha, "nothing to change");
+
+        String version = animationSha + logoSha;
+        int writes = version.equals(p.getString("version", "")) && !byStaff ? p.getInt("writes", 0) : 0;
+        if (writes >= MAX_WRITES) return "failed: gave up after " + writes + " tries. " + oneLine(state);
+        p.edit().putString("version", version).putInt("writes", writes + 1).commit();
+
+        StringBuilder out = new StringBuilder();
+        if (needAnimation) {
+            d.push(animation, TMP_ANIMATION, 0644, System.currentTimeMillis());
+            out.append(d.shell(blueyAnimationScript(animationSha)).getAllOutput());
+        }
+        if (needLogo) {
+            d.push(logo, TMP_LOGO, 0644, System.currentTimeMillis());
+            out.append(d.shell(blueyLogoScript(logoSha, size)).getAllOutput());
+        }
+        state = d.shell(blueyCheckScript(size)).getAllOutput();
+        d.shell("rm -f " + TMP_ANIMATION + " " + TMP_LOGO + " " + TMP_LOGO + ".full");
+        return blueyResult(state, animationSha, logoSha, oneLine(out.toString()));
+    }
+
+    private static String blueyResult(String state, String animationSha, String logoSha, String did) {
+        boolean a = state.contains("animation=" + animationSha), l = state.contains("logo=" + logoSha);
+        return (a && l ? "ok" : "failed") + ": logo " + (l ? "yes" : "NO") + ", animation " + (a ? "yes" : "NO") + ". " + did;
     }
 
     /** Only what was read back from the TV counts. */
@@ -304,6 +359,55 @@ final class AmadiBootScreens {
                 + "sync\n"
                 + "su 0 mount -o ro,remount / || echo '(system not read-only again until the next restart)'\n";
     }
+
+    // ------------------------------------------------------------------ on a Bluey
+
+    private static final String BLUEY_HELPERS = HELPERS
+            + "P=/dev/block/by-name/logo; D=/atv/bootvideo\n"
+            // The first $1 bytes of the picture in the partition.
+            + "logo_sum() { su 0 dd if=$P bs=8192 skip=1 count=64 2>/dev/null | head -c $1 | sha256sum | cut -d' ' -f1; }\n"
+            // $2 words of 4 bytes, from word $1.
+            + "hex() { su 0 dd if=$P bs=4 skip=$1 count=$2 2>/dev/null | xxd -p | tr -d '\\n'; }\n";
+
+    static String blueyCheckScript(long size) {
+        return BLUEY_HELPERS
+                + "echo \"root=$(su 0 id -u 2>/dev/null)\"\n"
+                + "echo \"animation=$(sum_of $D/bootanimation.zip)\"\n"
+                + "echo \"logo=$(logo_sum " + size + ")\"\n";
+    }
+
+    static String blueyAnimationScript(String sha) {
+        return BLUEY_HELPERS
+                + "N=$D/bootanimation.new\n"
+                + "if [ \"$(sum_of " + TMP_ANIMATION + ")\" != " + sha + " ]; then echo 'animation: copy is damaged'\n"
+                + "else\n"
+                + "  su 0 cp " + TMP_ANIMATION + " $N && su 0 chmod 644 $N && su 0 chcon u:object_r:atv_file:s0 $N && sync"
+                + " && [ \"$(sum_of $N)\" = " + sha + " ] && su 0 mv -f $N $D/bootanimation.zip"
+                + " && echo 'animation: written' || echo 'animation: write failed'\n"
+                + "  su 0 rm -f $N\n"
+                + "fi\n"
+                + "sync\n";
+    }
+
+    /** Writes only over the maker's picture, and only if the partition looks exactly as expected. */
+    static String blueyLogoScript(String sha, long size) {
+        return BLUEY_HELPERS
+                + "L=" + TMP_LOGO + "; S=" + size + "\n"
+                + "H=$(hex 2 3); K=$(hex 30 1); J=$(hex 2048 1)\n"
+                + "LEN=$(printf %d 0x$(echo $K | sed 's/\\(..\\)\\(..\\)\\(..\\)\\(..\\)/\\4\\3\\2\\1/'))\n"
+                + "if [ \"$(sum_of $L)\" != " + sha + " ]; then echo 'logo: copy is damaged'\n"
+                // LOGO_TABLE, and the start of a JPEG.
+                + "elif [ \"$H\" != 4c4f474f5f5441424c450000 ] || [ \"$J\" != ffd8ffe0 ] || [ \"$LEN\" -lt $S ] || [ \"$LEN\" -gt 500000 ]; then\n"
+                + "  echo \"logo: another layout, left alone ($H $K $J)\"\n"
+                + "else\n"
+                + "  { cat $L; head -c $((LEN-S)) /dev/zero; } > $L.full\n"
+                + "  [ \"$(ls -l $L.full | awk '{print $5}')\" = $LEN ] && su 0 dd if=$L.full of=$P bs=8192 seek=1 2>/dev/null\n"
+                + "  sync\n"
+                + "  [ \"$(logo_sum $S)\" = " + sha + " ] && echo 'logo: written' || echo 'logo: write failed'\n"
+                + "fi\n";
+    }
+
+    // ------------------------------------------------------------------ on the MediaTek ones
 
     static String logoScript(String sha) {
         return putScript(TMP_LOGO, sha)

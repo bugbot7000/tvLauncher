@@ -221,38 +221,24 @@ void main() {
       expect(find.text('Seafood night on the beach'), findsOneWidget);
       expect(_painter<SceneDockPainter>(tester).dock!.place, ScenePlace.besidePromo);
       await save('promo');
-      // Right past the last app, OK: full screen. OK again: back.
-      for (var i = 0; i < 3; i++) {
+      // The promo can't be selected or opened: right stops at the last app, and tapping it does nothing.
+      for (var i = 0; i < 4; i++) {
         await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
         await settle(3);
       }
-      expect(FocusManager.instance.primaryFocus?.debugLabel, 'amadi-promo');
-      PromoPoster poster() => tester.widget<PromoPoster>(find.byType(PromoPoster));
-      await save('selected');
-      await tester.sendKeyEvent(LogicalKeyboardKey.select);
-      await settle(6);
-      expect(poster().full, isTrue);
-      await save('full');
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
-      await settle(10);
-      await save('full-second');
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await settle(6);
-      expect(poster().full, isFalse);
-      await save('second');
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
-      await settle(3);
       expect(FocusManager.instance.primaryFocus?.debugLabel, 'amadi-dock-3');
-
-      // The last promo ends while it is on the full screen: the normal home screen again.
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
-      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      final place = tester.getRect(find.text('Seafood night on the beach'));
+      await tester.tapAt(place.center);
       await settle(6);
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'amadi-dock-3');
+      expect(tester.getRect(find.text('Seafood night on the beach')), place);
+
+      // The last promo ends: the normal home screen again, with the same app selected.
       promos.set(const []);
       await settle(25);
       expect(find.byType(PromoPoster), findsNothing);
       expect(_painter<SceneDockPainter>(tester).dock!.place, ScenePlace.normal);
-      expect(FocusManager.instance.primaryFocus?.debugLabel, 'amadi-dock-0');
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'amadi-dock-3');
       expect(tester.hasRunningAnimations, isFalse);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
