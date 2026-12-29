@@ -217,7 +217,7 @@ void main() {
       });
       final one = _promo('1', tall, 'Seafood night on the beach', 'Tonight, 7 pm'), two = _promo('2', wide, '', '');
       promos.set([one, two]);
-      await settle(25);
+      await settle(35); // the shutters open
       expect(find.text('Seafood night on the beach'), findsOneWidget);
       expect(_painter<SceneDockPainter>(tester).dock!.place, ScenePlace.besidePromo);
       await save('promo');
@@ -235,7 +235,7 @@ void main() {
 
       // The last promo ends: the normal home screen again, with the same app selected.
       promos.set(const []);
-      await settle(25);
+      await settle(45); // the shutters close, everything glides back
       expect(find.byType(PromoPoster), findsNothing);
       expect(_painter<SceneDockPainter>(tester).dock!.place, ScenePlace.normal);
       expect(FocusManager.instance.primaryFocus?.debugLabel, 'amadi-dock-3');

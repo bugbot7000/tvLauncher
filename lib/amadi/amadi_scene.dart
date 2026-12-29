@@ -86,6 +86,37 @@ const double _degree = math.pi / 180;
 /// When the breeze brings something that rests at [x]: from left to right, the top first.
 double _breezeAt(double x, [double later = 0]) => .68 + x / kStageW * .4 + later;
 
+/// The way of everything beside a promo that comes or goes: from the middle to the left, or
+/// back. Each line sets off at its own moment.
+class SceneGlide {
+  static const double length = 2.1;
+  final ScenePlace from, to;
+
+  /// Seconds since it began; before [length] is over the parts are still on their way.
+  final double Function() seconds;
+  const SceneGlide(this.from, this.to, this.seconds);
+
+  bool get _leaving => to == ScenePlace.normal;
+
+  /// How far a part has come that sets off after [delay] seconds.
+  double at(double delay) {
+    final t = seconds() - delay, p = _spring(t, 3.1, 4.6);
+    return t > 1.6 ? _mix(p, 1, _part(t, 1.6, .3)) : p;
+  }
+
+  /// The app tiles make way from the left, and come back from the right.
+  double tile(int i, int of) => at(_leaving ? .15 + .04 * (of - 1 - i) : .05 + .03 * i);
+
+  /// Puts what is drawn next, at rest on a line whose middle is at [y], where it is now.
+  /// [before] is how large it was at the old place, compared with the new one.
+  void line(List<_Batch> batches, double y, double delay, [double before = 1]) {
+    final p = at(delay), z = _mix(before, 1, p), centre = _mix(from.centre, to.centre, p);
+    for (final b in batches) {
+      b.place(z, Offset(centre - to.centre * z, y - y * z));
+    }
+  }
+}
+
 // ==================================================================== sheets
 
 /// One piece of a sheet: where it is in the picture and where it rests on the stage.
@@ -159,13 +190,22 @@ class _Batch {
   final _c = <Color>[];
   _Batch(this.k);
 
+  // Everything added is then enlarged and moved by this.
+  double _z = 1;
+  Offset _o = Offset.zero;
+  void place(double z, Offset o) {
+    _z = z;
+    _o = o;
+  }
+
   /// Draws [p] moved by [move], and [scale] times its size and turned by [turn] (radians)
   /// around [pivot], a point on the stage where the piece rests.
   void add(_Piece p, {Offset move = Offset.zero, Offset pivot = Offset.zero, double scale = 1, double turn = 0, Color color = _kWhite}) {
     if (p.rest.isEmpty || color.a <= 0) return;
     final c = scale * math.cos(turn), s = scale * math.sin(turn);
     final dx = p.rest.left - pivot.dx, dy = p.rest.top - pivot.dy;
-    _t.add(RSTransform(c / k, s / k, pivot.dx + move.dx + c * dx - s * dy, pivot.dy + move.dy + s * dx + c * dy));
+    _t.add(RSTransform(c * _z / k, s * _z / k, (pivot.dx + move.dx + c * dx - s * dy) * _z + _o.dx,
+        (pivot.dy + move.dy + s * dx + c * dy) * _z + _o.dy));
     _r.add(p.src);
     _c.add(color);
   }
@@ -401,20 +441,26 @@ class GreetingSheet {
   late final _Glyph _press;
   _Glyph? _name0, _name1;
   late final double _size0, _size1;
+
+  /// How large each line was where it came from, compared with here.
+  late final double _was0, _wasWelcome, _was1;
   late final Offset _centre0, _centre1;
   GreetingSheet._(this.k);
 
   void dispose() => image.dispose();
 
-  static Future<GreetingSheet> make(GreetingWords words, double k, [ScenePlace place = ScenePlace.normal]) async {
+  static Future<GreetingSheet> make(GreetingWords words, double k, [ScenePlace place = ScenePlace.normal, ScenePlace? from]) async {
     final s = GreetingSheet._(k), b = _SheetBuilder(k);
+    double fit(ScenePlace p, double w) => math.min(1, p.maxWidth / w);
+    double was(double w) => fit(from ?? place, w) / fit(place, w);
     final hasName = words.name.isNotEmpty, good = 'Good ${words.part}${hasName ? ', ' : ''}';
     TextStyle roman(double size) => _style(_kSerif, size);
     TextStyle italic(double size) => _style(_kSerif, size, italic: true);
 
     // Long names shrink to fit.
     var w = _widthOf('Dear ', roman(109)) + _widthOf(words.name, italic(109)) + _widthOf(',', roman(109));
-    final d = s._size0 = 109 * math.min(1, place.maxWidth / w);
+    s._was0 = was(w);
+    final d = s._size0 = 109 * fit(place, w);
     w *= d / 109;
     var x = place.centre - w / 2;
     final x0 = x + _widthOf('Dear ', roman(d));
@@ -426,7 +472,8 @@ class GreetingSheet {
             ..._glyphs(b, ',', roman(d), x0 + _widthOf(words.name, italic(d)), _dearTop, _dearH),
           ];
     w = _widthOf(good, roman(96)) + _widthOf(words.name, italic(96));
-    final g = s._size1 = 96 * math.min(1, place.maxWidth / w);
+    s._was1 = was(w);
+    final g = s._size1 = 96 * fit(place, w);
     x = place.centre - w * g / 96 / 2;
     final x1 = x + _widthOf(good, roman(g)), nameWidth = _widthOf(words.name, italic(g));
     s._centre1 = Offset(x1 + nameWidth / 2, _hiTop + _hiH / 2);
@@ -437,7 +484,8 @@ class GreetingSheet {
       s._name1 = _phrase(b, words.name, italic(g), x1, _hiTop, _hiH, pad: 24);
     }
     const welcome = 'Welcome to Amadi Beach Front Resort', press = 'Press any button to continue';
-    final double wel = 65 * math.min(1.0, place.maxWidth / _widthOf(welcome, roman(65)));
+    final wide = _widthOf(welcome, roman(65)), wel = 65 * fit(place, wide);
+    s._wasWelcome = was(wide);
     s._welcome = _glyphs(b, welcome, roman(wel), place.centre - _widthOf(welcome, roman(wel)) / 2, _welTop, _welH);
     final small = _style(_kSans, 28, color: const Color(0xD0FFFFFF));
     s._press = _phrase(b, press, small, place.centre - _widthOf(press, small) / 2, 951, 39);
@@ -446,8 +494,8 @@ class GreetingSheet {
   }
 
   /// [enter]: how far a line of the welcome has come in (0..1), by its turn in seconds.
-  void paint(Canvas canvas, double s, [double Function(double turn)? enter]) {
-    final faces = _Batch(k), shadows = _Batch(k);
+  void paint(Canvas canvas, double s, [double Function(double turn)? enter, SceneGlide? glide]) {
+    final faces = _Batch(k), shadows = _Batch(k), both = [faces, shadows];
     final in0 = enter?.call(0) ?? 1, in1 = enter?.call(.12) ?? 1, in2 = enter?.call(.5) ?? 1;
     if (in0 <= 0) return _prime(canvas, image);
     Offset below(double part) => Offset(0, 22 * (1 - part));
@@ -466,15 +514,19 @@ class GreetingSheet {
             alpha: part * (1 - math.pow(p, 1.7).toDouble()));
       }
 
+      glide?.line(both, _dearTop + _dearH / 2, 0, _was0);
       for (final g in _dear) {
         leave(g, _dearTop + _dearH / 2, 2, in0);
       }
+      glide?.line(both, _welTop + _welH / 2, .07, _wasWelcome);
       for (final g in _welcome) {
         leave(g, _welTop + _welH / 2, 3, in1);
       }
       final p = _part(s, 0, .3);
+      glide?.line(both, 970.5, .14);
       _press.draw(faces, shadows, move: Offset(0, 24 * _cube(p)) + below(in2), alpha: in2 * (1 - p));
     }
+    glide?.line(both, _hiTop + _hiH / 2, .1, _was1);
     for (var i = 0; i < _good.length; i++) {
       final centre = _good[i].centre(_hiTop + _hiH / 2);
       _good[i].arrive(faces, shadows, centre, s - _breezeAt(centre.dx, .1), i: i);
@@ -482,6 +534,7 @@ class GreetingSheet {
 
     // The name rides the breeze in one piece, over a little arc, to its place at home.
     if (_name0 != null && _name1 != null) {
+      if (s < .7) glide?.line(both, _dearTop + _dearH / 2, 0, _was0);
       final p = _part(s, .16, 1.15), way = _smooth(p), arc = math.sin(p * math.pi), z = _size0 / _size1;
       final at = Offset.lerp(_centre0, _centre1, way)! - Offset(0, 64 * arc) + below(in0), scale = _mix(z, 1, way) + .08 * arc;
       final turn = 7 * _degree * math.sin(2 * math.pi * p);
@@ -540,13 +593,15 @@ class ClockSheet {
     return s;
   }
 
-  void paint(Canvas canvas, double s) {
+  void paint(Canvas canvas, double s, [SceneGlide? glide]) {
     if (s <= .68) return;
-    final faces = _Batch(k), shadows = _Batch(k);
+    final faces = _Batch(k), shadows = _Batch(k), both = [faces, shadows];
+    glide?.line(both, _top + _h / 2, 0);
     for (var i = 0; i < _digits.length; i++) {
       final centre = _digits[i].centre(_top + _h / 2);
       _digits[i].arrive(faces, shadows, centre, s - _breezeAt(centre.dx), i: i);
     }
+    glide?.line(both, 277.5, .05);
     final centre = _date.centre(277.5);
     _date.arrive(faces, shadows, centre, s - _breezeAt(centre.dx, .05), i: 8, wide: true);
     shadows.draw(canvas, image);
@@ -585,16 +640,19 @@ class InfoSheet {
   late final ui.Image image;
   final List<_InfoItem> _items = [];
 
+  /// How large each row was where it came from, compared with here.
+  final List<double> _was = [];
+
   /// Seconds the pulse takes.
   late final double pulseLength;
   InfoSheet._(this.k);
 
   void dispose() => image.dispose();
 
-  static Future<InfoSheet> make(InfoWords words, double k, [ScenePlace place = ScenePlace.normal]) async {
+  static Future<InfoSheet> make(InfoWords words, double k, [ScenePlace place = ScenePlace.normal, ScenePlace? from]) async {
     final s = InfoSheet._(k), b = _SheetBuilder(k);
-    s._row(b, _row1, [(SceneIcon.wifi, 'Wi-Fi', words.network), (SceneIcon.key, 'Password', words.password)], place, wave: true);
-    s._row(b, _row2, [(SceneIcon.bell, 'Front desk', words.desk), (SceneIcon.food, 'Restaurant', words.restaurant)], place, wave: false);
+    s._row(b, _row1, [(SceneIcon.wifi, 'Wi-Fi', words.network), (SceneIcon.key, 'Password', words.password)], place, from ?? place, wave: true);
+    s._row(b, _row2, [(SceneIcon.bell, 'Front desk', words.desk), (SceneIcon.food, 'Restaurant', words.restaurant)], place, from ?? place, wave: false);
     s.pulseLength = [
       _starts[3] + .6,
       for (var i = 0; i < 2; i++) _starts[i] + .1 + s._items[i].letters.length * .032 + .42,
@@ -603,7 +661,7 @@ class InfoSheet {
     return s;
   }
 
-  void _row(_SheetBuilder b, double top, List<(SceneIcon, String, String)> row, ScenePlace place, {required bool wave}) {
+  void _row(_SheetBuilder b, double top, List<(SceneIcon, String, String)> row, ScenePlace place, ScenePlace from, {required bool wave}) {
     var z = 1.0;
     double width(double z) {
       var w = _between * z * (row.length - 1);
@@ -615,7 +673,10 @@ class InfoSheet {
       return w;
     }
 
-    z = math.min(place.infoSize, place.maxWidth / width(1)); // a very long password makes the row smaller
+    // A very long password makes the row smaller.
+    double fit(ScenePlace p) => math.min(p.infoSize, p.maxWidth / width(1));
+    z = fit(place);
+    _was.add(fit(from) / z);
     var x = place.centre - width(z) / 2;
     final plain = _style(_kSans, _size * z, color: const Color(0xE6FFFFFF)), bold = _style(_kSans, _size * z, weight: FontWeight.w500);
     for (final (icon, label, value) in row) {
@@ -642,13 +703,14 @@ class InfoSheet {
 
   static double _swell(double u) => u <= 0 || u >= 1 ? 0 : math.pow(math.sin(math.pi * u), 2).toDouble();
 
-  void paint(Canvas canvas, double s) {
+  void paint(Canvas canvas, double s, [SceneGlide? glide]) {
     if (s <= 0) _prime(canvas, image);
     if (s <= .88) return;
-    final faces = _Batch(k), shadows = _Batch(k);
+    final faces = _Batch(k), shadows = _Batch(k), both = [faces, shadows];
     for (var i = 0; i < _items.length; i++) {
       final it = _items[i], u = s - _breezeAt(it.centre.dx, i < 2 ? .2 : .26);
       if (u <= 0) continue;
+      glide?.line(both, it.centre.dy, i < 2 ? .15 : .19, _was[i ~/ 2]);
       final left = 1 - _spring(u, 6.4, 5), alpha = _part(u, 0, .34), pulse = s - kPulseAt - _starts[i];
       final move = Offset(-250 * left, 10 * left * math.sin(i + u * 5)), lean = -2 * _degree * left, c = math.cos(lean), d = math.sin(lean);
       // Its own pulse, inside the arrival of the whole item, which leans as one.
@@ -781,7 +843,9 @@ class SceneTextPainter extends CustomPainter {
 
   /// How far a line of the welcome has come in, by its turn; null: all of it.
   final double Function(double turn)? enter;
-  SceneTextPainter({required Listenable repaint, required this.seconds, required this.greeting, required this.clock, this.enter})
+  final SceneGlide? glide;
+  SceneTextPainter(
+      {required Listenable repaint, required this.seconds, required this.greeting, required this.clock, this.enter, this.glide})
       : super(repaint: repaint);
 
   @override
@@ -791,12 +855,12 @@ class SceneTextPainter extends CustomPainter {
     // the TV has them ready before the animation instead of during it.
     if (s <= 0 && clock != null) _prime(canvas, clock!.image);
     _streaks(canvas, s);
-    clock?.paint(canvas, s);
-    greeting?.paint(canvas, s, enter);
+    clock?.paint(canvas, s, glide);
+    greeting?.paint(canvas, s, enter, glide);
   }
 
   @override
-  bool shouldRepaint(SceneTextPainter old) => old.greeting != greeting || old.clock != clock || (old.enter == null) != (enter == null);
+  bool shouldRepaint(SceneTextPainter old) => old.greeting != greeting || old.clock != clock || old.glide != glide || (old.enter == null) != (enter == null);
 }
 
 /// Fine lines of wind and a few grains of sand, all in one drawing.
@@ -833,13 +897,14 @@ void _streaks(Canvas canvas, double s) {
 class SceneInfoPainter extends CustomPainter {
   final double Function() seconds;
   final InfoSheet? info;
-  SceneInfoPainter({required Listenable repaint, required this.seconds, required this.info}) : super(repaint: repaint);
+  final SceneGlide? glide;
+  SceneInfoPainter({required Listenable repaint, required this.seconds, required this.info, this.glide}) : super(repaint: repaint);
 
   @override
-  void paint(Canvas canvas, Size size) => info?.paint(canvas, seconds());
+  void paint(Canvas canvas, Size size) => info?.paint(canvas, seconds(), glide);
 
   @override
-  bool shouldRepaint(SceneInfoPainter old) => old.info != info;
+  bool shouldRepaint(SceneInfoPainter old) => old.info != info || old.glide != glide;
 }
 
 void _prime(Canvas canvas, ui.Image img) {
@@ -914,13 +979,19 @@ class DockSheet {
     return out;
   }
 
-  void paint(Canvas canvas, double s, List<double> weights) {
+  void paint(Canvas canvas, double s, List<double> weights, [SceneGlide? glide]) {
     if (s <= 0) _prime(canvas, image);
     if (s <= 1.02) return;
     // All apps arrive the same size with equal gaps; then the selected one grows and
     // pushes the others along.
     final pick = _grow((s - 2.05) / .28), size = place.dockSize;
     final rects = layout(weights, pick: pick, place: place), batch = _Batch(k);
+    if (glide != null) {
+      final before = layout(weights, pick: pick, place: glide.from);
+      for (var i = 0; i < rects.length; i++) {
+        rects[i] = Rect.lerp(before[i], rects[i], glide.tile(i, rects.length))!;
+      }
+    }
     for (var i = 0; i < rects.length; i++) {
       final u = s - 1.02 - i * .05;
       if (u <= 0) continue;
@@ -952,12 +1023,13 @@ class SceneDockPainter extends CustomPainter {
   final double Function() seconds;
   final List<double> Function() weights;
   final DockSheet? dock;
-  SceneDockPainter({required Listenable repaint, required this.seconds, required this.weights, required this.dock})
+  final SceneGlide? glide;
+  SceneDockPainter({required Listenable repaint, required this.seconds, required this.weights, required this.dock, this.glide})
       : super(repaint: repaint);
 
   @override
-  void paint(Canvas canvas, Size size) => dock?.paint(canvas, seconds(), weights());
+  void paint(Canvas canvas, Size size) => dock?.paint(canvas, seconds(), weights(), glide);
 
   @override
-  bool shouldRepaint(SceneDockPainter old) => old.dock != dock;
+  bool shouldRepaint(SceneDockPainter old) => old.dock != dock || old.glide != glide;
 }

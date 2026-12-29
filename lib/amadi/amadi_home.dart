@@ -90,7 +90,11 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
 
   // The promos on the right; with none, the home screen is in the middle.
   List<Promo> _promos = const [];
-  late final AnimationController _homeFade;
+  final GlobalKey<PromoPosterState> _poster = GlobalKey();
+
+  /// Everything else making way for a promo, or taking its place again (null: at rest).
+  late final AnimationController _glideTime;
+  SceneGlide? _glide;
 
   /// False while an app is in front.
   bool _front = true;
@@ -147,7 +151,14 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
       });
     _select = AnimationController(vsync: this, animationBehavior: AnimationBehavior.preserve, duration: const Duration(milliseconds: 260), value: 1);
     _wallFade = AnimationController(vsync: this, animationBehavior: AnimationBehavior.preserve, duration: const Duration(milliseconds: 2000), value: 1);
-    _homeFade = AnimationController(vsync: this, animationBehavior: AnimationBehavior.preserve, duration: const Duration(milliseconds: 300), value: 1);
+    _glideTime = AnimationController(
+        vsync: this,
+        animationBehavior: AnimationBehavior.preserve,
+        duration: Duration(milliseconds: (SceneGlide.length * 1000).round()),
+        value: 1)
+      ..addStatusListener((status) {
+        if (status == AnimationStatus.completed && mounted) setState(() => _glide = null);
+      });
     _intro = AnimationController(
         vsync: this,
         animationBehavior: AnimationBehavior.preserve,
@@ -346,9 +357,9 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
 
   /// Redraws the word pictures when what they say has changed. Never during the
   /// animation: it would stutter. The first promo, or the end of the last one, moves
-  /// everything: then the home screen fades to its new layout.
+  /// everything: the new pictures are drawn first, then all of it glides to its new place.
   Future<void> _updateWords(GreetingWords greeting, ClockWords clock, InfoWords info, ScenePlace place) async {
-    if (!mounted || _baking || _reveal.isAnimating || _intro.isAnimating) return;
+    if (!mounted || _baking || _reveal.isAnimating || _intro.isAnimating || _glideTime.isAnimating) return;
     final k = _pixelScale, moves = place != _place, all = moves || k != _sheetScale;
     final newGreeting = all || greeting != _greetingWords, newClock = all || clock != _clockWords;
     final newInfo = all || info != _infoWords;
@@ -356,12 +367,21 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     if (!newGreeting && !newClock && !newInfo && !newDock) return;
     _baking = true;
     try {
-      final g = newGreeting ? await GreetingSheet.make(greeting, k, place) : null;
+      final g = newGreeting ? await GreetingSheet.make(greeting, k, place, _place) : null;
       final c = newClock ? await ClockSheet.make(clock, k, place) : null;
-      final n = newInfo ? await InfoSheet.make(info, k, place) : null;
+      final n = newInfo ? await InfoSheet.make(info, k, place, _place) : null;
       final d = newDock ? await _makeDock(k, place) : null;
-      final fade = moves && _dock != null;
-      if (fade && mounted) await _homeFade.reverse();
+      final glide = moves && _dock != null;
+      if (glide) {
+        // The breeze first, when a button was pressed just now.
+        while (mounted && _reveal.isAnimating) {
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+        final poster = _poster.currentState;
+        if (mounted && _front && poster != null) {
+          await (place == ScenePlace.normal ? poster.leave() : poster.ready);
+        }
+      }
       if (!mounted) {
         g?.dispose();
         c?.dispose();
@@ -394,9 +414,14 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
           _dock = d;
         }
         _sheetScale = k;
+        if (glide && _front) {
+          _glide = SceneGlide(_place, place, () => _glideTime.value * SceneGlide.length);
+          _glideTime.forward(from: 0);
+        } else if (place == ScenePlace.normal) {
+          _promos = const []; // behind an app: gone at once
+        }
         _place = place;
       });
-      if (fade) _homeFade.forward();
     } finally {
       _baking = false;
     }
@@ -456,6 +481,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     });
     _touch();
     _reveal.value = 0;
+    _poster.currentState?.reopen();
     _rootFocus.requestFocus();
   }
 
@@ -584,6 +610,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     if (state == AppLifecycleState.paused) {
       _cancelOffWarning();
       _front = false;
+      _poster.currentState?.goAway();
       if (_appsBusy) _appsDone();
       _tellPromo(false);
       settings.setHomeVisible(false);
@@ -617,7 +644,7 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
     _reveal.dispose();
     _wallFade.dispose();
     _select.dispose();
-    _homeFade.dispose();
+    _glideTime.dispose();
     _greeting?.dispose();
     _clockSheet?.dispose();
     _info?.dispose();
@@ -680,9 +707,9 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
         desk: digits(settings.frontDesk, '99'),
         restaurant: digits(settings.restaurant, '77'));
     WidgetsBinding.instance.addPostFrameCallback((_) => _updateWords(greetingWords, clockWords, infoWords, place));
-    // Kept until the poster has faded away.
+    // Kept until the poster's shutters have closed.
     if (promos.isNotEmpty) _promos = promos;
-    final besidePromo = _place == ScenePlace.besidePromo;
+    final besidePromo = _place == ScenePlace.besidePromo, glide = _glide;
     final promoOn = besidePromo && promos.isNotEmpty && _front && !_offWarning && (ModalRoute.isCurrentOf(context) ?? true);
     WidgetsBinding.instance.addPostFrameCallback((_) => _tellPromo(promoOn));
     return PopScope(
@@ -730,68 +757,71 @@ class _AmadiHomeState extends State<AmadiHome> with TickerProviderStateMixin, Wi
                         ),
                       ),
                       Positioned.fill(
-                        child: FadeTransition(
-                          opacity: _homeFade,
-                          child: Stack(children: [
-                          Positioned.fill(
-                            child: RepaintBoundary(
-                              child: CustomPaint(
-                                painter: SceneTextPainter(
-                                    repaint: _introOn ? Listenable.merge([_reveal, _intro]) : _reveal,
-                                    seconds: () => _secs,
-                                    greeting: _greeting,
-                                    clock: _clockSheet,
-                                    enter: _introOn ? (turn) => AmadiIntro.text(_introSecs, turn) : null),
-                              ),
-                            ),
+                        child: RepaintBoundary(
+                          child: CustomPaint(
+                            painter: SceneTextPainter(
+                                repaint: Listenable.merge([_reveal, _glideTime, if (_introOn) _intro]),
+                                seconds: () => _secs,
+                                greeting: _greeting,
+                                clock: _clockSheet,
+                                enter: _introOn ? (turn) => AmadiIntro.text(_introSecs, turn) : null,
+                                glide: glide),
                           ),
-                          Positioned.fill(
-                            child: RepaintBoundary(
-                              child: CustomPaint(
-                                painter: SceneInfoPainter(
-                                    repaint: _reveal,
-                                    seconds: () => _secs,
-                                    info: _info),
-                              ),
-                            ),
+                        ),
+                      ),
+                      Positioned.fill(
+                        child: RepaintBoundary(
+                          child: CustomPaint(
+                            painter: SceneInfoPainter(
+                                repaint: Listenable.merge([_reveal, _glideTime]), seconds: () => _secs, info: _info, glide: glide),
                           ),
+                        ),
+                      ),
+                      // Out of the promo's way: it fades out on one side and in on the other.
+                      for (final left in [false, true])
+                        if (left == besidePromo || glide != null)
                           Positioned(
-                            // Out of the promo's way.
-                            left: besidePromo ? 80 : kStageW - 96 - 40,
+                            left: left ? 80 : kStageW - 96 - 40,
                             top: 62,
                             width: 40,
                             height: 40,
                             child: FadeTransition(
-                              opacity: _introLate,
+                              opacity: glide == null
+                                  ? _introLate
+                                  : left == besidePromo
+                                      ? _glideTime.drive(CurveTween(curve: const Interval(.2, .35)))
+                                      : ReverseAnimation(_glideTime).drive(CurveTween(curve: const Interval(.85, 1))),
                               child: RepaintBoundary(child: CustomPaint(painter: SceneNetworkPainter(wired: wired, online: online))),
                             ),
                           ),
-                          Positioned.fill(
-                            child: RepaintBoundary(
-                              child: CustomPaint(
-                                painter: SceneDockPainter(
-                                    repaint: Listenable.merge([_reveal, _select]),
-                                    seconds: () => _secs,
-                                    weights: _weights,
-                                    dock: _dock),
-                              ),
-                            ),
+                      Positioned.fill(
+                        child: RepaintBoundary(
+                          child: CustomPaint(
+                            painter: SceneDockPainter(
+                                repaint: Listenable.merge([_reveal, _select, _glideTime]),
+                                seconds: () => _secs,
+                                weights: _weights,
+                                dock: _dock,
+                                glide: glide),
                           ),
-                            if (besidePromo && _promos.isNotEmpty)
-                              Positioned.fill(
-                                child: FadeTransition(
-                                  opacity: _introLate,
-                                  child: RepaintBoundary(
-                                  child: PromoPoster(
-                                    promos: _promos,
-                                    active: _front && !_introOn && !_offWarning && (ModalRoute.isCurrentOf(context) ?? true),
-                                  ),
-                                  ),
-                                ),
-                              ),
-                          ]),
                         ),
                       ),
+                      if (_promos.isNotEmpty)
+                        Positioned.fill(
+                          child: RepaintBoundary(
+                            child: PromoPoster(
+                              key: _poster,
+                              promos: _promos,
+                              front: _front,
+                              // The shutters open once the welcome words are in, or have made way.
+                              open: besidePromo && _front && !_introOn,
+                              active: _front && !_introOn && !_offWarning && (ModalRoute.isCurrentOf(context) ?? true),
+                              onGone: () {
+                                if (mounted && context.read<PromoService>().current.isEmpty) setState(() => _promos = const []);
+                              },
+                            ),
+                          ),
+                        ),
                       Positioned.fill(child: IgnorePointer(ignoring: _welcome, child: _dockButtons(settings))),
                       if (_introOn)
                         Positioned.fill(
