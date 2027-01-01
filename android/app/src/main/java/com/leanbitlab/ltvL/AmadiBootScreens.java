@@ -1,6 +1,6 @@
 /*
  * Amadi additions to Arc Launcher (GPL-3.0-or-later).
- * Amadi start-up screens on the MediaTek room TVs (MT9255T and MT9255L) and on Bluey (hi352t, below).
+ * Amadi start-up screens on the MediaTek room TVs (MT9255T and MT9255L; Airnet is an MT9255L too) and on Bluey (hi352t, below).
  * On the MediaTek ones:
  *  - the first still picture ("SMART TV"): /vendor/tvconfig/bootlogo.jpg, and boot0.jpg next to it,
  *    which boot.ini names as the logo; and the maker's sound with it (boot0.mp3, replaced by a
@@ -322,7 +322,10 @@ final class AmadiBootScreens {
 
     // ------------------------------------------------------------------ on the TV
 
-    private static final String HELPERS = "sum_of() { su 0 sha256sum \"$1\" 2>/dev/null | cut -d' ' -f1; }\n"
+    /** On Airnet (CloudWalker MT9255L) the maker's "su" is called "xu". */
+    private static final String ROOT = "command -v su >/dev/null 2>&1 || su() { xu \"$@\"; }\n";
+
+    private static final String HELPERS = ROOT + "sum_of() { su 0 sha256sum \"$1\" 2>/dev/null | cut -d' ' -f1; }\n"
             // su runs programs only: "test" is part of the shell on these TVs, "ls" is a program.
             + "there() { su 0 ls \"$1\" >/dev/null 2>&1; }\n";
 
@@ -442,7 +445,7 @@ final class AmadiBootScreens {
 
     /** The maker's classes for this are in its own start-up app. */
     static String tellScript() {
-        return "A=$(pm path com.vstv.fbhome | head -n 1); A=${A#package:}\n"
+        return ROOT + "A=$(pm path com.vstv.fbhome | head -n 1); A=${A#package:}\n"
                 + "su 0 env CLASSPATH=" + TMP_ENV + ":$A timeout 40 app_process /system/bin in.amadi.Env set db_table 0 2>&1 | tail -n 2\n"
                 + "sync\n";
     }
@@ -453,7 +456,7 @@ final class AmadiBootScreens {
      * Android finish the journal. If the partition is in use this does nothing, and it's one start later.
      */
     static String saveScript() {
-        return "P=/vendor/tvconfig\n"
+        return ROOT + "P=/vendor/tvconfig\n"
                 + "sync\n"
                 + "if su 0 mount -o ro,remount $P; then\n"
                 + "  su 0 mount -o rw,remount $P || { sleep 1; su 0 mount -o rw,remount $P; } || echo '(tvconfig read-only until the next restart)'\n"
