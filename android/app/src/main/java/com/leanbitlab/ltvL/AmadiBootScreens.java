@@ -9,6 +9,8 @@
  *    own service, like the maker's menu does (assets/amadi_boot/env.jar, source in tools/amadi-env).
  *  - the animation after it: /product/media/bootanimation.zip, which Android looks for before
  *    the maker's own one in /system/media (that one is left as it is),
+ *  - on Airnet, the "Cloud TV" video between the two: /vendor/stream/video.ts (an MP4 inside). The
+ *    start-up waits for it to end, so it isn't removed but replaced by 4 silent seconds of the palm,
  *  - the TV opens our launcher after starting, not the last used HDMI or AV input: the maker's
  *    start-up app (com.vstv.fbhome) first opens the app named in "auto_start_activity".
  *
@@ -68,6 +70,8 @@ final class AmadiBootScreens {
     private static final String BLUEY_LOGO = "amadi_boot/bluey-logo.jpg";
     private static final String SOUND = "amadi_boot/bootsound.mp3";
     private static final String ENV = "amadi_boot/env.jar";
+    private static final String VIDEO = "amadi_boot/airnet-video.mp4";
+    private static final String TMP_VIDEO = "/data/local/tmp/amadi-boot-video";
     private static final String TMP_ANIMATION = "/data/local/tmp/amadi-boot-animation";
     private static final String TMP_SOUND = "/data/local/tmp/amadi-boot-sound";
     private static final String TMP_ENV = "/data/local/tmp/amadi-boot-env.jar";
@@ -178,7 +182,7 @@ final class AmadiBootScreens {
     }
 
     private static String work(Context c, boolean byStaff) throws Exception {
-        File animation = null, logo = null, sound = null, env = null;
+        File animation = null, logo = null, sound = null, env = null, video = null;
         Dadb d = connect(c);
         if (d == null) return "failed: the TV hasn't allowed the launcher to use ADB (\"Allow debugging?\" on the TV)";
         final Dadb open = d;
@@ -200,6 +204,8 @@ final class AmadiBootScreens {
             logo = unpack(c, LOGO);
             sound = unpack(c, SOUND);
             env = unpack(c, ENV);
+            video = unpack(c, VIDEO);
+            String videoSha = AmadiUpdater.sha256(video);
             String animationSha = AmadiUpdater.sha256(animation), logoSha = AmadiUpdater.sha256(logo), soundSha = AmadiUpdater.sha256(sound);
             SharedPreferences p = c.getSharedPreferences("amadi_boot_screens", Context.MODE_PRIVATE);
             String pkg = c.getPackageName();
@@ -211,9 +217,10 @@ final class AmadiBootScreens {
             // What the start-up program was last told to read again.
             String told = logoSha + soundSha;
             boolean needTell = needLogo || needSound || !told.equals(p.getString("told", ""));
-            if (!needAnimation && !needTell) return result(state, pkg, animationSha, logoSha, soundSha, true, "nothing to change");
+            boolean needVideo = !videoInPlace(state, videoSha);
+            if (!needAnimation && !needTell && !needVideo) return result(state, pkg, animationSha, logoSha, soundSha, videoSha, true, "nothing to change");
 
-            String version = animationSha + logoSha + soundSha;
+            String version = animationSha + logoSha + soundSha + videoSha;
             int writes = version.equals(p.getString("version", "")) && !byStaff ? p.getInt("writes", 0) : 0;
             if (writes >= MAX_WRITES) return "failed: gave up after " + writes + " tries. " + oneLine(state);
             p.edit().putString("version", version).putInt("writes", writes + 1).commit();
@@ -231,6 +238,10 @@ final class AmadiBootScreens {
                 d.push(sound, TMP_SOUND, 0644, System.currentTimeMillis());
                 out.append(d.shell(soundScript(soundSha)).getAllOutput());
             }
+            if (needVideo) {
+                d.push(video, TMP_VIDEO, 0644, System.currentTimeMillis());
+                out.append(d.shell(videoScript(videoSha)).getAllOutput());
+            }
             if (needTell) out.append(d.shell(saveScript()).getAllOutput());
             state = d.shell(checkScript(pkg)).getAllOutput();
             // Only once the files are in place: it reads them at the next start.
@@ -243,14 +254,15 @@ final class AmadiBootScreens {
                     needTell = false;
                 }
             }
-            d.shell("rm -f " + TMP_ANIMATION + " " + TMP_LOGO + " " + TMP_SOUND + " " + TMP_ENV);
-            return result(state, pkg, animationSha, logoSha, soundSha, !needTell, oneLine(out.toString()));
+            d.shell("rm -f " + TMP_ANIMATION + " " + TMP_LOGO + " " + TMP_SOUND + " " + TMP_ENV + " " + TMP_VIDEO);
+            return result(state, pkg, animationSha, logoSha, soundSha, videoSha, !needTell, oneLine(out.toString()));
         } finally {
             cut.interrupt();
             if (animation != null) animation.delete();
             if (logo != null) logo.delete();
             if (sound != null) sound.delete();
             if (env != null) env.delete();
+            if (video != null) video.delete();
             try { d.close(); } catch (Throwable ignored) {}
         }
     }
@@ -290,11 +302,11 @@ final class AmadiBootScreens {
     }
 
     /** Only what was read back from the TV counts. */
-    private static String result(String state, String pkg, String animationSha, String logoSha, String soundSha, boolean told, String did) {
+    private static String result(String state, String pkg, String animationSha, String logoSha, String soundSha, String videoSha, boolean told, String did) {
         boolean a = state.contains("animation=" + animationSha), l = logoInPlace(state, logoSha), f = state.contains("first=" + pkg);
-        boolean s = soundInPlace(state, soundSha);
-        return (a && l && f && s && told ? "ok" : "failed") + ": logo " + (l ? "yes" : "NO") + ", animation " + (a ? "yes" : "NO")
-                + ", silent " + (s ? "yes" : "NO") + ", passed on to the start-up program " + (told ? "yes" : "NO") + ", opens our launcher " + (f ? "yes" : "NO") + ". " + did;
+        boolean s = soundInPlace(state, soundSha), v = videoInPlace(state, videoSha);
+        return (a && l && f && s && v && told ? "ok" : "failed") + ": logo " + (l ? "yes" : "NO") + ", animation " + (a ? "yes" : "NO")
+                + ", silent " + (s ? "yes" : "NO") + (v ? "" : ", video NO") + ", passed on to the start-up program " + (told ? "yes" : "NO") + ", opens our launcher " + (f ? "yes" : "NO") + ". " + did;
     }
 
     private static boolean logoInPlace(String state, String sha) {
@@ -304,6 +316,11 @@ final class AmadiBootScreens {
     /** Followed by nothing: this TV has no such file. */
     private static boolean soundInPlace(String state, String sha) {
         return state.contains("sound=" + sha) || state.contains("sound=none");
+    }
+
+    /** "none": this TV has no start-up video, or doesn't play it. */
+    private static boolean videoInPlace(String state, String sha) {
+        return state.contains("video=" + sha) || state.contains("video=none");
     }
 
     private static String oneLine(String s) {
@@ -339,6 +356,9 @@ final class AmadiBootScreens {
                 + "echo \"animation=$(sum_of /system/product/media/bootanimation.zip)\"\n"
                 + "echo \"logo=$(sum_of /vendor/tvconfig/bootlogo.jpg)\"\n"
                 + "echo \"logo0=$(sum_of /vendor/tvconfig/boot0.jpg)\"\n"
+                + "if [ \"$(getprop ro.product.manufacturer)\" = 'CloudWalker Tech' ] && grep -q bootvideo.enable=1 /proc/cmdline && there /vendor/stream/video.ts; then\n"
+                + "  echo \"video=$(sum_of /vendor/stream/video.ts)\"\n"
+                + "else echo video=none; fi\n"
                 + "there /vendor/tvconfig/boot0.mp3 && echo \"sound=$(sum_of /vendor/tvconfig/boot0.mp3)\" || echo sound=none\n";
     }
 
@@ -411,6 +431,22 @@ final class AmadiBootScreens {
     }
 
     // ------------------------------------------------------------------ on the MediaTek ones
+
+    /** /vendor is opened for writing only for the few seconds this takes. */
+    static String videoScript(String sha) {
+        return HELPERS
+                + "V=/vendor/stream/video.ts; N=/vendor/stream/amadi.new; S=u:object_r:vendor_file:s0\n"
+                + "if [ \"$(sum_of " + TMP_VIDEO + ")\" != " + sha + " ]; then echo 'video: copy is damaged'\n"
+                // "ftyp": the maker's file is an MP4, like ours.
+                + "elif [ \"$(su 0 dd if=$V bs=1 skip=4 count=4 2>/dev/null)\" != ftyp ]; then echo 'video: another format, left alone'\n"
+                + "elif su 0 mount -o rw,remount /vendor; then\n"
+                + "  su 0 cp " + TMP_VIDEO + " $N && su 0 chmod 644 $N && su 0 chcon $S $N && sync"
+                + " && [ \"$(sum_of $N)\" = " + sha + " ] && su 0 mv -f $N $V && echo 'video: written' || echo 'video: write failed'\n"
+                + "  su 0 rm -f $N\n"
+                + "  sync\n"
+                + "  su 0 mount -o ro,remount /vendor || echo '(vendor not read-only again until the next restart)'\n"
+                + "else echo 'video: vendor stays read-only'; fi\n";
+    }
 
     static String logoScript(String sha) {
         return putScript(TMP_LOGO, sha)
